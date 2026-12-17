@@ -5778,8 +5778,11 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                          "archs=%s signed=%s" % (" ".join(archs), signed)):
                 failures.append("Mac app architectures")
             readme_text = (ROOT / "README.md").read_text(encoding="utf-8")
-            source_path = ROOT / "macapp" / "SiteGrabApp.swift"
-            source_text = source_path.read_text(encoding="utf-8") if source_path.exists() else ""
+            source_text = "\n".join(
+                path.read_text(encoding="utf-8")
+                for path in sorted((ROOT / "macapp").glob("*.swift"))
+                if path.name != "make_icon.swift"
+            )
             if not check("Mac app start, buttons and quit are in the docs and source",
                          "**SiteGrab.app**" in readme_text
                          and "**Start**" in readme_text
