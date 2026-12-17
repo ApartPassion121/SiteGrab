@@ -31,11 +31,21 @@ cp "$TMP/AppIcon-1024.png" "$TMP/AppIcon.iconset/icon_512x512@2x.png"
 iconutil -c icns "$TMP/AppIcon.iconset" -o "$TMP/AppIcon.icns"
 
 echo "Compiling the app..."
+APP_SOURCES=()
+for SOURCE in "$HERE"/*.swift; do
+  if [ "$(basename "$SOURCE")" != "make_icon.swift" ]; then
+    APP_SOURCES+=("$SOURCE")
+  fi
+done
+if [ ${#APP_SOURCES[@]} -eq 0 ]; then
+  echo "No app Swift sources found." >&2
+  exit 1
+fi
 for ARCH in arm64 x86_64; do
   xcrun swiftc -O -swift-version 5 -sdk "$SDK" \
     -target "${ARCH}-apple-macos11.0" \
     -framework AppKit -framework WebKit \
-    "$HERE/SiteGrabApp.swift" -o "$TMP/SiteGrab-$ARCH" &
+    "${APP_SOURCES[@]}" -o "$TMP/SiteGrab-$ARCH" &
 done
 wait
 lipo -create "$TMP/SiteGrab-arm64" "$TMP/SiteGrab-x86_64" -output "$TMP/SiteGrab"
