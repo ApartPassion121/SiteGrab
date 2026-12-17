@@ -20,10 +20,7 @@ final class BackendServiceController {
     private let helperRootURL: URL
     private let pythonLink: String
     private var backendProcess: Process?
-    private var standardOutputText = ""
-    private var standardErrorText = ""
-    private var interfaceURLFound = false
-    private let pipeReadQueue = DispatchQueue(label: "sitegrab.app.io")
+    private let output = BackendOutputMonitor()
     private var startupTimer: DispatchWorkItem?
     private var forceKillTimer: DispatchWorkItem?
     private var quitWaitingForExit = false
@@ -55,9 +52,7 @@ final class BackendServiceController {
     func start() {
         guard canStart else { return }
         startupTimedOut = false
-        standardOutputText = ""
-        standardErrorText = ""
-        interfaceURLFound = false
+        output.reset()
         serverURL = nil
         phase = .starting
         onPhaseChanged?(phase)
@@ -152,48 +147,14 @@ final class BackendServiceController {
         task.standardOutput = outPipe
         task.standardError = errPipe
 
-        standardOutputText = ""
-        standardErrorText = ""
-        interfaceURLFound = false
+        output.reset()
         backendProcess = task
 
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            guard let chunk = Self.readAvailableText(from: handle) else { return }
-            self?.pipeReadQueue.async {
-                guard let self = self else { return }
-                Self.appendOutput(chunk, to: &self.standardOutputText, limit: 40000, keep: 20000)
-                if !self.interfaceURLFound, let url = PythonRuntime.interfaceURL(in: self.standardOutputText) {
-                    self.interfaceURLFound = true
-                    DispatchQueue.main.async { [weak self] in
-                        self?.handleBackendReady(url: url)
-                    }
-                }
-            }
-        }
-        errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            guard let chunk = Self.readAvailableText(from: handle) else { return }
-            self?.pipeReadQueue.async {
-                guard let self = self else { return }
-                Self.appendOutput(chunk, to: &self.standardErrorText, limit: 12000, keep: 6000)
-            }
-        }
-        task.terminationHandler = { [weak self] finished in
-            outPipe.fileHandleForReading.readabilityHandler = nil
-            errPipe.fileHandleForReading.readabilityHandler = nil
-            self?.pipeReadQueue.async {
-                guard let self = self else { return }
-                let rest = errPipe.fileHandleForReading.readDataToEndOfFile()
-                if !rest.isEmpty {
-                    self.standardErrorText += String(decoding: rest, as: UTF8.self)
-                }
-                let detail = self.standardErrorText
-                DispatchQueue.main.async { [weak self] in
-                    self?.handleBackendExit(task: finished,
-                                            status: finished.terminationStatus,
-                                            detail: detail)
-                }
-            }
-        }
+        output.attach(to: task, outPipe: outPipe, errPipe: errPipe,
+                      onInterfaceURL: { [weak self] url in self?.handleBackendReady(url: url) },
+                      onExit: { [weak self] finished, status, detail in
+                          self?.handleBackendExit(task: finished, status: status, detail: detail)
+                      })
 
         do {
             try task.run()
@@ -218,22 +179,6 @@ final class BackendServiceController {
         }
         startupTimer = timer
         DispatchQueue.main.asyncAfter(deadline: .now() + 20.0, execute: timer)
-    }
-
-    private static func readAvailableText(from handle: FileHandle) -> String? {
-        let data = handle.availableData
-        guard !data.isEmpty else {
-            handle.readabilityHandler = nil
-            return nil
-        }
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    private static func appendOutput(_ chunk: String, to text: inout String, limit: Int, keep: Int) {
-        text += chunk
-        if text.count > limit {
-            text = String(text.suffix(keep))
-        }
     }
 
     private func handleBackendReady(url: URL) {
