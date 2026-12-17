@@ -13,6 +13,15 @@ struct StartupFailure {
     let detail: String
     let linkTitle: String?
     let linkHref: String?
+
+    init(title: String, message: String, detail: String,
+         linkTitle: String? = nil, linkHref: String? = nil) {
+        self.title = title
+        self.message = message
+        self.detail = detail
+        self.linkTitle = linkTitle
+        self.linkHref = linkHref
+    }
 }
 
 final class BackendServiceController {
@@ -54,8 +63,7 @@ final class BackendServiceController {
         startupTimedOut = false
         output.reset()
         serverURL = nil
-        phase = .starting
-        onPhaseChanged?(phase)
+        updatePhase(.starting)
         DispatchQueue.main.async { [weak self] in
             self?.launchBackend()
         }
@@ -63,10 +71,9 @@ final class BackendServiceController {
 
     func beginStop() {
         guard canStop else { return }
-        phase = .stopping
         startupTimer?.cancel()
         startupTimer = nil
-        onPhaseChanged?(phase)
+        updatePhase(.stopping)
     }
 
     func terminateOrFinishStop() {
@@ -88,8 +95,7 @@ final class BackendServiceController {
             quitWaitingForExit = true
             startupTimer?.cancel()
             startupTimer = nil
-            phase = .stopping
-            onPhaseChanged?(phase)
+            updatePhase(.stopping)
             task.terminate()
             scheduleForceKill(for: task)
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
@@ -116,9 +122,7 @@ final class BackendServiceController {
             failStartup(StartupFailure(
                 title: "SiteGrab is not complete.",
                 message: "The app cannot find its SiteGrab files. Build SiteGrab.app again.",
-                detail: launcherURL.path,
-                linkTitle: nil,
-                linkHref: nil))
+                detail: launcherURL.path))
             return
         }
         let python = PythonRuntime.find()
@@ -165,9 +169,7 @@ final class BackendServiceController {
             failStartup(StartupFailure(
                 title: "SiteGrab could not start.",
                 message: "The local SiteGrab service could not start. Press Start to try again.",
-                detail: error.localizedDescription,
-                linkTitle: nil,
-                linkHref: nil))
+                detail: error.localizedDescription))
             return
         }
 
@@ -186,8 +188,7 @@ final class BackendServiceController {
         startupTimer?.cancel()
         startupTimer = nil
         serverURL = url
-        phase = .running
-        onPhaseChanged?(phase)
+        updatePhase(.running)
         onReady?(url)
     }
 
@@ -231,24 +232,20 @@ final class BackendServiceController {
             let title = timedOut ? "SiteGrab did not start in time." : "SiteGrab could not start."
             let message = "Press Start to try again."
             let extra = clean.isEmpty ? "The local service stopped before it was ready (exit code \(status))." : clean
-            phase = .stopped
-            onPhaseChanged?(phase)
-            onStartupFailed?(StartupFailure(title: title, message: message, detail: extra,
-                                           linkTitle: nil, linkHref: nil))
+            updatePhase(.stopped)
+            onStartupFailed?(StartupFailure(title: title, message: message, detail: extra))
         } else if hadURL && status == 0 {
             finishStop()
         } else {
             let extra = clean.isEmpty ? "The local service closed with exit code \(status)." : clean
-            phase = .stopped
-            onPhaseChanged?(phase)
+            updatePhase(.stopped)
             onUnexpectedExit?(extra)
         }
     }
 
     private func finishStop() {
         serverURL = nil
-        phase = .stopped
-        onPhaseChanged?(phase)
+        updatePhase(.stopped)
         onStopped?()
     }
 
@@ -262,9 +259,13 @@ final class BackendServiceController {
         }
         backendProcess = nil
         serverURL = nil
-        phase = .stopped
-        onPhaseChanged?(phase)
+        updatePhase(.stopped)
         onStartupFailed?(failure)
+    }
+
+    private func updatePhase(_ newPhase: ServicePhase) {
+        phase = newPhase
+        onPhaseChanged?(newPhase)
     }
 
     private func completeTermination() {
