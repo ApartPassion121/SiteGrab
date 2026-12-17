@@ -1,0 +1,23 @@
+# SiteGrab template: Live site only
+# Open the live address. There is no local server.
+# Change only the value after the = sign.
+
+name = Live site only
+template = live-only
+mode = open
+folder =
+port = 0
+start =
+spa = no
+read_only = no
+cookies =
+target = https://example.com
+command =
+
+# This site needs a live server, a copy will not work. Use this for a
+# WebSocket, a form post, a payment, a sign-in, another host, or any page
+# that needs its backend. SiteGrab cannot copy a backend.
+# Roblox and other online games still need their own servers.
+# When the folder check marks Live site only, the app offers Save what I
+# see now. It uses Chrome and the cookies file to save one readable page
+# with inert links and forms. Add the cookies file path above if needed.

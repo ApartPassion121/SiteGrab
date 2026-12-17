@@ -1,0 +1,19 @@
+# SiteGrab template: Media files
+# Serve video, audio or PDF files that need range requests.
+# Change only the value after the = sign.
+
+name = Media files
+template = media
+mode = files
+folder = ~/Sites/my-media
+port = 0
+start = video.mp4
+spa = no
+read_only = no
+cookies =
+target =
+command =
+
+# Set start to the file you want to open first, such as video.mp4 or
+# notes.pdf. The browser can seek inside the file. The page has no player;
+# the browser's own player is used.

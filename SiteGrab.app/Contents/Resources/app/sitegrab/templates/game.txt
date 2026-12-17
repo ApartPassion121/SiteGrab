@@ -1,0 +1,20 @@
+# SiteGrab template: Game files
+# Serve a browser game with WASM, models and sound.
+# Change only the value after the = sign.
+
+name = Game files
+template = game
+mode = files
+folder = ~/Sites/my-game
+port = 0
+start = index.html
+spa = no
+read_only = no
+cookies =
+target =
+command =
+
+# The server sends large files in parts (range requests), so a browser can
+# start a video, a sound or a model without waiting for the whole file.
+# The game's online server, login and saved scores are not copied.
+# A game that needs another host or a WebSocket needs the live site.

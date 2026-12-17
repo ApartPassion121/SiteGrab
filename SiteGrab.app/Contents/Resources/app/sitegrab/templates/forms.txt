@@ -1,0 +1,19 @@
+# SiteGrab template: Read-only forms
+# Read a page with a form; a submit gets a local "not sent" reply.
+# Change only the value after the = sign.
+
+name = Read-only forms
+template = forms
+mode = files
+folder = ~/Sites/example
+port = 0
+start = index.html
+spa = no
+read_only = yes
+cookies =
+target =
+command =
+
+# The form fields work, but the page is a saved copy. A submit shows a plain
+# page that says it was not sent. No message, order or sign-in is created.
+# For a working form, use Live site only.

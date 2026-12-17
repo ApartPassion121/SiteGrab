@@ -1,0 +1,19 @@
+# SiteGrab template: Relay + clean URLs
+# A single-page app plus missing files from the live site.
+# Change only the value after the = sign.
+
+name = Relay + clean URLs
+template = relay-spa
+mode = relay
+folder = ~/Sites/example
+port = 0
+start = index.html
+spa = yes
+read_only = no
+cookies =
+target =
+command =
+
+# Clean addresses go back to index.html. Missing GET files come from the
+# saved site while you are online. The relay does not send a form or a
+# WebSocket. Use Live site only for those.

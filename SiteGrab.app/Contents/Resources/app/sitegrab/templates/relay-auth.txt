@@ -1,0 +1,20 @@
+# SiteGrab template: Relay + sign-in
+# Private saved pages; a cookies file is sent to the saved site only.
+# Change only the value after the = sign.
+
+name = Relay + sign-in
+template = relay-auth
+mode = relay
+folder = ~/Sites/example
+port = 0
+start = index.html
+spa = no
+read_only = no
+cookies = ~/cookies.json
+target =
+command =
+
+# The cookies file is the JSON file from your browser or from SiteGrab's
+# render option. It is sent only to the saved site's own address (or target).
+# Keep the file private. A cookie never goes to another host.
+# A page that needs a form post or a WebSocket still needs the live site.

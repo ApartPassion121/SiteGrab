@@ -1,0 +1,36 @@
+# SiteGrab template: Custom code
+# Run one small Python file in a sandbox on a local port.
+# Change only the value after the = sign.
+
+name = Custom code
+template = code
+mode = code
+folder = ~/Sites/custom
+port = 0
+start = server.py
+spa = no
+read_only = no
+cookies =
+target =
+command =
+
+# start is the Python file to run. It must be in the folder and end in .py.
+# Press "Write starter server.py" in the app to write a small server.py in
+# the folder that serves its files. SiteGrab starts it with
+# python3 -I -S -B -u in a sandbox. The file gets the port as its first
+# argument and in PORT and SITEGRAB_PORT. SITEGRAB_FOLDER is the folder.
+# Its working folder is the folder. It must serve
+# http://127.0.0.1:<port>/ itself. Its output goes to a log in
+# ~/.sitegrab/servers/logs. Each run gets a private temp folder in TMPDIR;
+# SiteGrab removes that folder on Stop.
+#
+# Limits: The Python file must be plain UTF-8 text and 100 KB or smaller.
+# It can read its folder and system files. Each run gets a private temp
+# folder that it can write in; SiteGrab removes that folder on Stop. It
+# cannot write files in its folder. On macOS it runs under a sandbox: it
+# can write only its log and the temp folder, cannot start other programs,
+# and can use the network only to listen on 127.0.0.1. On Linux it needs
+# bwrap (bubblewrap): it gets a read-only folder view, but it can start
+# other programs and use any network address. It gets 30 seconds of CPU
+# time, 1 MB of log output and 128 open files. There is no memory cap. The
+# code is yours; read it before you run it.

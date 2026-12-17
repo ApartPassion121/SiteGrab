@@ -1,0 +1,19 @@
+# SiteGrab template: Live relay
+# The saved page asks its live site for missing files.
+# Change only the value after the = sign.
+
+name = Live relay
+template = relay
+mode = relay
+folder = ~/Sites/example
+port = 0
+start = index.html
+spa = no
+read_only = no
+cookies =
+target =
+command =
+
+# Needs internet. The saved site's own address is used unless target is set.
+# The relay only asks for GET files. It does not send forms or sign in.
+# A WebSocket, a form post or another host still needs Live site only.

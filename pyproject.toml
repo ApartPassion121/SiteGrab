@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sitegrab"
+dynamic = ["version"]
+description = "Save a website to disk and read it offline."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+sitegrab = "sitegrab.cli:main"
+
+[tool.setuptools]
+packages = ["sitegrab"]
+
+[tool.setuptools.dynamic]
+version = {attr = "sitegrab.__version__"}

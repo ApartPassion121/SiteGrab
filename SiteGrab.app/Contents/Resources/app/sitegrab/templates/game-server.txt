@@ -1,0 +1,20 @@
+# SiteGrab template: Game server
+# Start a server program you already have, with a folder and a port.
+# Change only the value after the = sign.
+
+name = Game server
+template = game-server
+mode = command
+folder = ~/Games/my-server
+port = 27015
+start =
+spa = no
+read_only = no
+cookies =
+target =
+command = ./start-server.sh {port}
+
+# The command runs inside the folder. {port} becomes the port above, or a
+# free port when the port is 0. The app also sets PORT and SITEGRAB_PORT.
+# The program is yours; SiteGrab only starts and stops it. Its output goes
+# to a log in ~/.sitegrab/servers/logs. The game still uses its own network.

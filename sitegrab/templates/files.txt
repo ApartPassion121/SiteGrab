@@ -1,0 +1,20 @@
+# SiteGrab template: Files
+# Serve a saved website folder as it is, for offline reading.
+# Change only the value after the = sign.
+# A folder starts with / or ~. Port 0 means any free port.
+
+name = Files
+template = files
+mode = files
+folder = ~/Sites/example
+port = 0
+start = index.html
+spa = no
+read_only = no
+cookies =
+target =
+command =
+
+# The folder can be a SiteGrab download or any folder with a start page.
+# Links to missing files stay missing. Use Live relay to fill them.
+# A form post or a live connection needs Live site only.

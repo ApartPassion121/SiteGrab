@@ -1,0 +1,19 @@
+# SiteGrab template: Single-page app
+# Clean addresses such as /about go back to index.html.
+# Change only the value after the = sign.
+
+name = Single-page app
+template = spa
+mode = files
+folder = ~/Sites/example
+port = 0
+start = index.html
+spa = yes
+read_only = no
+cookies =
+target =
+command =
+
+# This keeps a click from showing "not found" when the app changes the
+# address without loading a new page. The app's own backend is still local.
+# WebSocket, form posts and another host need Live site only.
