@@ -8,6 +8,10 @@
 		<data>
 		51Q5A4zu6Pph7UIgGXudU3PFsRs=
 		</data>
+		<key>Resources/LICENSE</key>
+		<data>
+		EM/m2DJsap0C3kMQONp+qUGzr1Y=
+		</data>
 		<key>Resources/app/bin/sitegrab</key>
 		<data>
 		PKvlzRulME/eRJjy3ftl0r2/1RI=
@@ -156,6 +160,13 @@
 			<key>hash2</key>
 			<data>
 			44VI5AojuP8XIUVj4yfPR6cyJcRlfkLU0iDLnRgMNz4=
+			</data>
+		</dict>
+		<key>Resources/LICENSE</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			82McaArxaijfra+ZEV/HjSm5rTpilr2d4Bci6TV/Msw=
 			</data>
 		</dict>
 		<key>Resources/app/bin/sitegrab</key>
