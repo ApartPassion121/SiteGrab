@@ -4,7 +4,7 @@ import WebKit
 private let appDisplayName = "SiteGrab"
 private let pythonLink = "https://www.python.org/downloads/macos/"
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
     private var webView: WKWebView!
     private var toolbarController: ToolbarController?
@@ -97,7 +97,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = appDisplayName
         window.minSize = NSSize(width: 740, height: 540)
         window.isReleasedWhenClosed = false
-        window.delegate = self
         window.setFrameAutosaveName("SiteGrabMainWindow")
         window.toolbarStyle = .unified
 
