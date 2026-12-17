@@ -56,6 +56,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/app/bin"
 cp "$TMP/SiteGrab" "$APP/Contents/MacOS/SiteGrab"
 chmod 755 "$APP/Contents/MacOS/SiteGrab"
 cp "$TMP/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
 
 cp "$HERE/Info.plist" "$APP/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
