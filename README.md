@@ -680,6 +680,7 @@ address, its local file, its status, and the server's `ETag` and
 
 ```
 SiteGrab.app          Mac app with one window, Start and Stop buttons
+LICENSE               MIT License
 macapp/               Mac app source, icon source and build script
 Launch SiteGrab.command  older launcher: opens the page in a browser
 bin/sitegrab          command line program
@@ -714,3 +715,7 @@ python3 selftest.py
 
 The test starts a small website on this Mac, downloads it, and checks every
 saved link. It removes its files when it ends.
+
+## License
+
+SiteGrab is available under the MIT License. See [LICENSE](LICENSE).
