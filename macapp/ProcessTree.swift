@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 enum ProcessTree {
-    static func descendants(of root: pid_t) -> [pid_t] {
+    private static func descendants(of root: pid_t) -> [pid_t] {
         var result: [pid_t] = []
         var seen: Set<pid_t> = []
         var pending = [root]
