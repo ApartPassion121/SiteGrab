@@ -85,21 +85,25 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping () -> Void) {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.addButton(withTitle: "OK")
-        presentAlert(alert) { _ in completionHandler() }
+        showAlert(message: message) { _ in completionHandler() }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (Bool) -> Void) {
+        showAlert(message: message, includeCancelButton: true) { response in
+            completionHandler(response == .alertFirstButtonReturn)
+        }
+    }
+
+    private func showAlert(message: String, includeCancelButton: Bool = false,
+                           completion: @escaping (NSApplication.ModalResponse) -> Void) {
         let alert = NSAlert()
         alert.messageText = message
         alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        presentAlert(alert) { response in
-            completionHandler(response == .alertFirstButtonReturn)
+        if includeCancelButton {
+            alert.addButton(withTitle: "Cancel")
         }
+        presentAlert(alert, completion)
     }
 }
