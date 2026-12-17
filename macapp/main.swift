@@ -4,11 +4,11 @@ import WebKit
 private let appDisplayName = "SiteGrab"
 private let pythonLink = "https://www.python.org/downloads/macos/"
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
     private var webView: WKWebView!
     private var toolbarController: ToolbarController?
-    private var webViewCoordinator: WebViewCoordinator?
+    private var webViewCoordinator: WebViewCoordinator!
 
     private lazy var backend: BackendServiceController = makeBackendController()
 
@@ -108,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let configuration = WKWebViewConfiguration()
         let controller = WKUserContentController()
-        let coordinator = WebViewCoordinator(
+        webViewCoordinator = WebViewCoordinator(
             backendURL: { [weak self] in self?.backend.serverURL },
             isBackendRunning: { [weak self] in self?.backend.phase == .running },
             showLoadError: { [weak self] error in self?.showLoadErrorPage(error) },
@@ -119,8 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 self.presentAlert(alert, completion: completion)
             })
-        controller.add(coordinator, name: "sitegrab")
-        webViewCoordinator = coordinator
+        controller.add(webViewCoordinator, name: "sitegrab")
         let quitScript = """
         document.addEventListener('click', function (event) {
           var target = event.target;
@@ -140,8 +139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         webView = WKWebView(frame: frame, configuration: configuration)
         webView.autoresizingMask = [.width, .height]
-        webView.navigationDelegate = coordinator
-        webView.uiDelegate = coordinator
+        webView.navigationDelegate = webViewCoordinator
+        webView.uiDelegate = webViewCoordinator
         webView.allowsBackForwardNavigationGestures = false
         if #available(macOS 12.0, *) {
             webView.underPageBackgroundColor = .windowBackgroundColor
