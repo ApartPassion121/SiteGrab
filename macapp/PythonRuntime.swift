@@ -58,7 +58,7 @@ enum PythonRuntime {
         return (nil, "No Python 3.9 or newer program was found on this Mac.")
     }
 
-    static func valid(_ path: String) -> Bool {
+    private static func valid(_ path: String) -> Bool {
         guard FileManager.default.isExecutableFile(atPath: path) else { return false }
         let probe = Process()
         probe.executableURL = URL(fileURLWithPath: path)
@@ -85,15 +85,4 @@ enum PythonRuntime {
         return probe.terminationStatus == 0
     }
 
-    static func interfaceURL(in text: String) -> URL? {
-        guard let range = text.range(of: "SITEGRAB_URL=") else { return nil }
-        let tail = text[range.upperBound...]
-        let line = tail.split(whereSeparator: { $0 == "\n" || $0 == "\r" }).first.map(String.init) ?? ""
-        let value = line.trimmingCharacters(in: .whitespaces)
-        guard let url = URL(string: value), url.scheme == "http",
-              let host = url.host, host == "127.0.0.1", url.port != nil else {
-            return nil
-        }
-        return url
-    }
 }
