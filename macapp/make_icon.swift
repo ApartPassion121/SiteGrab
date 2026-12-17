@@ -1,28 +1,32 @@
-import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-let arguments = CommandLine.arguments
-guard arguments.count == 2 else {
-    fputs("Usage: make_icon OUTPUT.png\n", stderr)
-    exit(2)
-}
-let outputPath = arguments[1]
-let size = 1024
-let space = CGColorSpace(name: CGColorSpace.sRGB)!
-guard let context = CGContext(data: nil, width: size, height: size,
-                              bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-    fputs("Cannot make the icon image.\n", stderr)
+func fail(_ message: String) -> Never {
+    fputs(message, stderr)
     exit(1)
 }
 
-let full = CGRect(x: 0, y: 0, width: size, height: size)
-context.clear(full)
-let tile = CGRect(x: 100, y: 100, width: 824, height: 824)
-let tilePath = CGPath(roundedRect: tile, cornerWidth: 186, cornerHeight: 186, transform: nil)
+let commandLineArguments = CommandLine.arguments
+guard commandLineArguments.count == 2 else {
+    fputs("Usage: make_icon OUTPUT.png\n", stderr)
+    exit(2)
+}
+let outputPath = commandLineArguments[1]
+let iconSize = 1024
+let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+guard let context = CGContext(data: nil, width: iconSize, height: iconSize,
+                              bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+    fail("Cannot make the icon image.\n")
+}
+
+let canvasRect = CGRect(x: 0, y: 0, width: iconSize, height: iconSize)
+context.clear(canvasRect)
+let tileRect = CGRect(x: 100, y: 100, width: 824, height: 824)
+let tilePath = CGPath(roundedRect: tileRect, cornerWidth: 186, cornerHeight: 186, transform: nil)
 
 // Soft shadow under the rounded tile.
 context.saveGState()
@@ -37,24 +41,24 @@ context.restoreGState()
 context.saveGState()
 context.addPath(tilePath)
 context.clip()
-let colors = [
+let faceColors = [
     CGColor(red: 0.34, green: 0.71, blue: 1.0, alpha: 1),
     CGColor(red: 0.08, green: 0.50, blue: 0.93, alpha: 1),
     CGColor(red: 0.0, green: 0.37, blue: 0.79, alpha: 1),
 ] as CFArray
-let gradient = CGGradient(colorsSpace: space, colors: colors,
-                          locations: [0.0, 0.52, 1.0])!
-context.drawLinearGradient(gradient,
+let faceGradient = CGGradient(colorsSpace: colorSpace, colors: faceColors,
+                              locations: [0.0, 0.52, 1.0])!
+context.drawLinearGradient(faceGradient,
                            start: CGPoint(x: 220, y: 930),
                            end: CGPoint(x: 820, y: 100),
                            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
 
 // Gentle top sheen.
-let sheen = CGGradient(colorsSpace: space,
-                       colors: [CGColor(red: 1, green: 1, blue: 1, alpha: 0.16),
-                                CGColor(red: 1, green: 1, blue: 1, alpha: 0.0)] as CFArray,
-                       locations: [0.0, 1.0])!
-context.drawLinearGradient(sheen,
+let sheenGradient = CGGradient(colorsSpace: colorSpace,
+                               colors: [CGColor(red: 1, green: 1, blue: 1, alpha: 0.16),
+                                        CGColor(red: 1, green: 1, blue: 1, alpha: 0.0)] as CFArray,
+                               locations: [0.0, 1.0])!
+context.drawLinearGradient(sheenGradient,
                            start: CGPoint(x: 512, y: 924),
                            end: CGPoint(x: 512, y: 540),
                            options: [])
@@ -78,18 +82,15 @@ context.strokePath()
 context.restoreGState()
 
 guard let image = context.makeImage() else {
-    fputs("Cannot make the icon image.\n", stderr)
-    exit(1)
+    fail("Cannot make the icon image.\n")
 }
-let url = URL(fileURLWithPath: outputPath)
-guard let destination = CGImageDestinationCreateWithURL(url as CFURL,
+let outputURL = URL(fileURLWithPath: outputPath)
+guard let destination = CGImageDestinationCreateWithURL(outputURL as CFURL,
                                                         UTType.png.identifier as CFString,
                                                         1, nil) else {
-    fputs("Cannot write the icon image.\n", stderr)
-    exit(1)
+    fail("Cannot write the icon image.\n")
 }
 CGImageDestinationAddImage(destination, image, nil)
 if !CGImageDestinationFinalize(destination) {
-    fputs("Cannot write the icon image.\n", stderr)
-    exit(1)
+    fail("Cannot write the icon image.\n")
 }
