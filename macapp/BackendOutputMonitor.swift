@@ -20,7 +20,7 @@ final class BackendOutputMonitor {
             self?.readQueue.async {
                 guard let self = self else { return }
                 Self.appendOutput(chunk, to: &self.standardOutputText, limit: 40000, keep: 20000)
-                if !self.interfaceURLFound, let url = PythonRuntime.interfaceURL(in: self.standardOutputText) {
+                if !self.interfaceURLFound, let url = Self.interfaceURL(in: self.standardOutputText) {
                     self.interfaceURLFound = true
                     DispatchQueue.main.async {
                         onInterfaceURL(url)
@@ -66,5 +66,17 @@ final class BackendOutputMonitor {
         if text.count > limit {
             text = String(text.suffix(keep))
         }
+    }
+
+    private static func interfaceURL(in text: String) -> URL? {
+        guard let range = text.range(of: "SITEGRAB_URL=") else { return nil }
+        let tail = text[range.upperBound...]
+        let line = tail.split(whereSeparator: { $0 == "\n" || $0 == "\r" }).first.map(String.init) ?? ""
+        let value = line.trimmingCharacters(in: .whitespaces)
+        guard let url = URL(string: value), url.scheme == "http",
+              let host = url.host, host == "127.0.0.1", url.port != nil else {
+            return nil
+        }
+        return url
     }
 }
