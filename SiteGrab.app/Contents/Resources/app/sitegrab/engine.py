@@ -23,7 +23,7 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 from urllib.request import Request
 from urllib.robotparser import RobotFileParser
 
-from . import buildmap, compression, interactive, jsparse, paths, render, rewrite, sitemaps, tls
+from . import buildmap, compression, interactive, jsparse, paths, render, rewrite, servers, sitemaps, tls
 from . import search as searchmod
 
 DEFAULT_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -142,6 +142,8 @@ class Result:
     stopped: bool = False
     already_saved: bool = False
     error_messages: list = field(default_factory=list)
+    skipped_messages: list = field(default_factory=list)
+    live_check: dict = field(default_factory=dict)
 
     def to_dict(self):
         return {
@@ -164,6 +166,8 @@ class Result:
             "stopped": self.stopped,
             "already_saved": self.already_saved,
             "error_messages": list(self.error_messages),
+            "skipped_messages": list(self.skipped_messages),
+            "live_check": dict(self.live_check),
         }
 
 
@@ -508,6 +512,7 @@ class Crawler:
         self.limit_pages_skipped = 0
         self.limit_files_skipped = 0
         self._error_messages = []
+        self._skipped_messages = []
         self._limit_pages = False
         self._limit_files = False
         self._robots = None
@@ -657,6 +662,12 @@ class Crawler:
                                       "or manifests name: %s" % exc)
             marker_path = os.path.join(self.site_dir, ".sitegrab")
             try:
+                old_marker = {}
+                try:
+                    with open(marker_path, encoding="utf-8") as handle:
+                        old_marker = json.load(handle)
+                except (OSError, ValueError):
+                    old_marker = {}
                 with open(marker_path, "w", encoding="utf-8") as handle:
                     with self._lock:
                         saved_paths = dict(self._paths)
@@ -668,6 +679,13 @@ class Crawler:
                     }
                     if self._readonly:
                         marker["read_only"] = True
+                    if isinstance(old_marker, dict):
+                        for keep in ("server", "connection"):
+                            previous = str(old_marker.get(keep) or "").strip()
+                            if previous:
+                                marker[keep] = previous
+                        if isinstance(old_marker.get("relay"), bool):
+                            marker["relay"] = old_marker["relay"]
                     json.dump(marker, handle, indent=1)
             except OSError:
                 pass
@@ -690,6 +708,19 @@ class Crawler:
         start_file = self._abs_path(start_rel) if start_rel else ""
         if start_file and not os.path.exists(start_file):
             start_file = ""
+        live_check = {"hint": servers.CHECK_HINT, "live_requests": [],
+                      "needs_live": False, "reason": ""}
+        if self.site_dir and os.path.isdir(self.site_dir):
+            try:
+                check = servers.recommend(self.site_dir)
+                live_check = {
+                    "hint": check.get("hint") or servers.CHECK_HINT,
+                    "live_requests": list(check.get("live_requests") or []),
+                    "needs_live": bool(check.get("needs_live")),
+                    "reason": check.get("reason") or "",
+                }
+            except (OSError, ValueError):
+                pass
         skip_reasons = {}
         if self.robots_skipped:
             skip_reasons["blocked by robots.txt"] = self.robots_skipped
@@ -718,6 +749,8 @@ class Crawler:
                            and self.unchanged > 0 and self.errors == 0
                            and not self._stop_event.is_set()),
             error_messages=list(self._error_messages),
+            skipped_messages=list(self._skipped_messages),
+            live_check=live_check,
         )
         if result.stopped:
             self._log("warn", "Stopped. Partial download kept.")
@@ -767,6 +800,14 @@ class Crawler:
                 self._error_messages.append("%s: %s" % (url, message))
         self._log("error", "%s — %s" % (url, message))
         self._progress(url)
+
+    def _record_skipped(self, url, reason):
+        with self._lock:
+            if len(self._skipped_messages) >= 40:
+                return
+            text = "%s — %s" % (url, reason)
+            if text not in self._skipped_messages:
+                self._skipped_messages.append(text)
 
     # ---- scope, limits, robots --------------------------------------
 
@@ -1097,6 +1138,7 @@ class Crawler:
             if is_page:
                 if self.pages_claimed >= self.opt.max_pages:
                     self.limit_pages_skipped += 1
+                    self._record_skipped(url, "past the page limit")
                     if not self._limit_pages:
                         self._limit_pages = True
                         self._log("warn", "Page limit reached (%d). Increase it with --pages."
@@ -1105,6 +1147,7 @@ class Crawler:
                 self.pages_claimed += 1
             elif len(self._claimed) >= self.opt.max_files:
                 self.limit_files_skipped += 1
+                self._record_skipped(url, "past the file limit")
                 if not self._limit_files:
                     self._limit_files = True
                     self._log("warn", "File limit reached (%d). Increase it with --max-files."
@@ -1463,6 +1506,7 @@ class Crawler:
                 return
             self._robots_seen.add(url)
             self.robots_skipped += 1
+            self._record_skipped(url, "blocked by robots.txt")
             count = self.robots_skipped
         if count <= 3:
             self._log("warn", "robots.txt says no: %s" % url)
@@ -1554,6 +1598,7 @@ class Crawler:
     def _note_challenge(self, url):
         with self._lock:
             self.skipped += 1
+            self._record_skipped(url, "blocked by a browser check")
             count = self.skipped
         if count <= 3:
             self._log("warn", "%s — the site needs a browser check; skipped." % url)
@@ -2068,6 +2113,7 @@ class Crawler:
                     return None  # the home route is the page itself
                 if self.pages_claimed >= self.opt.max_pages:
                     self.limit_pages_skipped += 1
+                    self._record_skipped(route_url, "past the page limit")
                     self._note_page_limit()
                     return None
                 if base_rel is not None and rel == base_rel:
@@ -2085,6 +2131,7 @@ class Crawler:
                     return None  # '#/' on the start page is that page
                 if self.pages_claimed >= self.opt.max_pages:
                     self.limit_pages_skipped += 1
+                    self._record_skipped(route_url, "past the page limit")
                     self._note_page_limit()
                     return None
                 rel = self._pick_hash_rel(route_url, plain)

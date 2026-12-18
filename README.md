@@ -1,7 +1,7 @@
 # SiteGrab
 
 A free website downloader for macOS. It saves a whole site to your Mac so
-you can read it offline. It is a free alternative to SiteSucker.
+you can read it later. It is a free alternative to SiteSucker.
 
 - No account.
 - No cloud. Files stay on your Mac.
@@ -144,8 +144,8 @@ to the **Depth** limit, plus sitemaps. It shows the pages in groups
   saved when a page asks for them.
 - CSS `url(...)` values in custom properties use a site-root path, because
   the style that uses them can be in another file.
-- Links in pages and CSS change to relative local paths, so the site works
-  offline from the saved folder.
+- Links in pages and CSS change to relative local paths, so links point to
+  the saved copy in the folder.
 - When the crawl ends, one last pass reads every saved page, style, script
   and data file. A full web address of this site changes to a local link
   when that page or file is in the folder. This makes links that a script
@@ -239,10 +239,37 @@ SiteGrab starts a small web server on this Mac at `127.0.0.1` and opens the
 saved page there. This is needed because browsers block JavaScript modules
 and `fetch()` on `file://` pages. The server stops when you quit SiteGrab.
 
-**Recent downloads** shows the size of each saved site. Press **Delete** to
+**Recent downloads** shows the size of each saved site. When a download
+ends, SiteGrab says **Download complete. Some features may still need the
+original website.** It shows the saved files, the failed and skipped
+links, and the possible live requests that the folder check found. The
+folder check is a hint: it reads saved files only and cannot find every
+request that a script builds while it runs. Press **Delete** to
 remove a saved site. SiteGrab asks first and names the folder. Delete removes
 only that site's folder and its files. It cannot be undone. It does not touch
 other folders.
+
+If a saved local server uses that folder, SiteGrab shows it in the question
+before you confirm. A running server stops before the folder is removed.
+Its server file in `~/.sitegrab/servers` stays saved. Remove the server in
+the Local servers panel when you no longer need it.
+
+Each saved site has a **Settings** button next to **Open**, **Folder** and
+**Delete**. **Settings** fills the folder from that site and shows its
+server settings. If the site has no server yet, SiteGrab runs the folder
+check and shows a likely setup. Press **Add server** to save it. **Open**
+then starts that server profile and opens its address. If more than one
+server profile uses the folder, Settings shows a list, and Open uses the
+profile you pick. If a site has no server profile, **Open** uses the
+simple viewer as before. Profiles for other folders stay in the **Local
+servers** panel.
+
+Settings also has the connection choice for that site. **Use saved files**
+turns the relay off. **Fill missing files from the live site** turns the
+relay on and needs internet. SiteGrab remembers this choice for that site.
+With the relay off, saved scripts can still make their own network
+requests. SiteGrab does not block them. Do not call a mode fully offline
+unless network access is blocked and tested.
 
 From Terminal, serve a saved folder yourself:
 
@@ -300,8 +327,15 @@ online, and keep the reply:
 ./bin/sitegrab serve ~/Downloads/SiteGrab/example.com --relay
 ```
 
-In the app, select **Options** → **Fill missing files from the live site**
-before you press **Open site**.
+In the app, press **Settings** next to a saved site and look at
+**Connection for this saved site**. Choose **Use saved files** to turn the
+relay off, or **Fill missing files from the live site (needs internet)** to
+turn it on. SiteGrab remembers this choice for that site. The relay switch
+is no longer in the download **Options**.
+
+- **Use saved files** turns the relay off. Saved scripts can still make
+  their own network requests. SiteGrab does not block them. Do not call this
+  mode fully offline unless network access is blocked and tested.
 
 - The relay talks only to the saved site's own address, which SiteGrab
   writes in the `.sitegrab` file. It does not fetch other sites.
@@ -310,18 +344,22 @@ before you press **Open site**.
   use it without the live site. Large or compressed replies are not kept.
 - A service worker script can be fetched like any other file. The page's
   own backend still has to accept the relay's requests.
-- This needs internet. It does not make a live service work offline. A game,
-  a chat, a sign-in page or data from another service still needs its own
-  server.
+- This needs internet. It does not make a live service work without the
+  live site. A game, a chat, a sign-in page or data from another service
+  still needs its own server.
 
 ## Local servers
 
 The **Local servers** panel in the app starts a saved folder or a small
 Python file on this Mac. Choose a template, pick a folder, and press
-**Check this folder** before you start. Nothing starts by itself.
+**Check this folder** before you start. Nothing starts by itself. To set up
+a server for a saved site, use the **Settings** button next to that site.
+Standalone profiles for other folders stay in this panel.
 
-- The check reads only local files. It makes no network request and starts
-  no server. It marks one template **Likely** and gives one plain reason.
+- The folder check is a hint. It reads only local files. It makes no
+  network request and starts no server. It marks one template **Likely**
+  and gives one plain reason. It reads saved files only and cannot find
+  every request that a script builds while it runs.
   All templates stay in the list, so you can pick another one.
 - The check also runs when you press **Start** for a Files or Live relay
   server. If the folder needs a live server, the app shows that sentence.
@@ -466,7 +504,7 @@ and add `--render-scroll` with it to scroll each page:
 - Hash routes (`#/docs/page`) are visited too. Each rendered state is
   saved as its own clean HTML file, for example `docs/page.html`, and the
   hash links change to relative local files. Scripts are removed from
-  these route pages, so their rendered text stays in place offline. Each
+  these route pages, so their rendered text stays in the folder. Each
   route counts as a page, so `--pages` limits the number that are saved. A
   link stays a hash link when its route was not saved. A page that needs a
   click to show more text still needs that click, and a page that a script
@@ -584,7 +622,7 @@ sitegrab URL [options]
 ```
 
 With `--include`, the images, styles and scripts of every matching page are
-still saved, so the page looks right offline.
+still saved, so the saved copy has those files.
 
 Examples:
 
@@ -631,7 +669,8 @@ address, its local file, its status, and the server's `ETag` and
   `--render-js` in Terminal), SiteGrab does not run JavaScript. It parses
   HTML, CSS and script files to find the files they name. A page that
   builds all of its text in the browser, or a script that builds a file
-  address from data at run time, can still look empty or different offline.
+  address from data at run time, can still look empty or different from the
+  live page.
   A template literal with `${...}` is one such case: SiteGrab does not
   guess its value. With Chrome render, Chrome runs the scripts, but the
   page can still differ: a click, a sign-in or data from another service
@@ -640,7 +679,7 @@ address, its local file, its status, and the server's `ETag` and
   absolute paths. A `file://` address is not enough for them.
 - WebGL and WebAssembly pages need a current browser. Some sites also need
   a web server or data from another service, and those parts will not work
-  offline.
+  from the saved copy.
 - Some Python builds on macOS, including the one from python.org, have no
   certificate list. SiteGrab then loads the macOS list itself. If a site
   still fails the certificate check, check the Mac's date and time, or
@@ -674,7 +713,7 @@ address, its local file, its status, and the server's `ETag` and
   User-Agent is sent. A custom User-Agent does not change this check. Use
   `--ignore-robots` only when you have permission from the site owner.
 - Download only sites you have the right to copy. The tool is for personal
-  offline reading, backups of your own site, and research.
+  reading saved copies, backups of your own site, and research.
 
 ## Files
 

@@ -10,6 +10,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -598,20 +599,24 @@ class App:
                 modified = 0
             start_file = os.path.join(entry.path, "index.html")
             read_only = False
-            try:
-                with open(os.path.join(entry.path, ".sitegrab"), encoding="utf-8") as handle:
-                    marker = json.load(handle)
-                if isinstance(marker, dict):
-                    read_only = marker.get("read_only") is True
-                    start_rel = str(marker.get("start") or "")
-                else:
-                    start_rel = ""
+            marker = _site_marker(entry.path)
+            if marker:
+                read_only = marker.get("read_only") is True
+                start_rel = str(marker.get("start") or "")
                 if start_rel:
                     saved_start = os.path.join(entry.path, *start_rel.split("/"))
                     start_file = saved_start if os.path.exists(saved_start) else ""
-            except (OSError, ValueError):
-                if not os.path.exists(start_file):
-                    start_file = ""
+            if not os.path.exists(start_file):
+                start_file = ""
+            chosen = self.servers.profile_for_folder(
+                entry.path, str(marker.get("server") or ""))
+            server_items = [
+                {"file": item.get("file") or "",
+                 "name": item.get("name") or item.get("file") or "",
+                 "running": bool(item.get("running"))}
+                for item in self.servers.using_folder(entry.path)
+            ]
+            connection = _site_connection(entry.path, chosen)
             items.append({
                 "name": entry.name,
                 "path": entry.path,
@@ -619,9 +624,84 @@ class App:
                 "start_file": start_file,
                 "read_only": read_only,
                 "size": _folder_size(entry.path),
+                "servers": server_items,
+                "server_file": (chosen or {}).get("file") or "",
+                "server_name": (chosen or {}).get("name") or "",
+                "connection": connection,
+                "relay": connection == "relay",
             })
         items.sort(key=lambda item: item["modified"], reverse=True)
         return {"sites": items, "out_root": self.out_root}
+
+    def _sync_profile_connection(self, profile, connection):
+        """Keep a Files or Live relay profile in step with the site choice."""
+        if not profile or profile.get("mode") not in ("files", "relay"):
+            return profile
+        wanted = "relay" if connection == "relay" else "files"
+        if profile.get("mode") == wanted:
+            return profile
+        if wanted == "relay":
+            if profile.get("cookies"):
+                template = "relay-auth"
+            elif profile.get("spa"):
+                template = "relay-spa"
+            else:
+                template = "relay"
+        else:
+            if profile.get("read_only"):
+                template = "forms"
+            elif profile.get("spa"):
+                template = "spa"
+            else:
+                template = "files"
+        values = {key: profile.get(key, "") for key in servers.PROFILE_KEYS}
+        values.update({
+            "file": profile.get("file", ""),
+            "template": template,
+            "mode": wanted,
+            "port": profile.get("port", 0),
+            "spa": "yes" if profile.get("spa") else "no",
+            "read_only": "yes" if profile.get("read_only") else "no",
+        })
+        if wanted == "files":
+            values["cookies"] = ""
+            values["target"] = ""
+        self.servers.save(values)
+        return self.servers.profile(profile.get("file"))
+
+    def set_site_connection(self, payload):
+        site_name = str(payload.get("name") or payload.get("site") or "").strip()
+        site_dir = self._saved_site_dir(site_name)
+        value = payload.get("connection")
+        if value is None and "relay" in payload and not isinstance(payload.get("relay"), str):
+            connection = "relay" if payload.get("relay") else "saved"
+        elif isinstance(value, bool):
+            connection = "relay" if value else "saved"
+        else:
+            text = str(value or payload.get("relay") or "").strip().lower()
+            aliases = {"saved": "saved", "files": "saved", "off": "saved",
+                       "relay": "relay", "live": "relay", "on": "relay"}
+            connection = aliases.get(text, "")
+            if not connection:
+                raise ValueError(
+                    "Choose Use saved files or Fill missing files from the live site.")
+        chosen = self.servers.profile_for_folder(
+            site_dir, _site_server_file(site_dir))
+        if connection == "relay":
+            has_target = bool(chosen and str(chosen.get("target") or "").strip())
+            has_address = bool(str(_site_marker(site_dir).get("url") or "").strip())
+            if not has_target and not has_address:
+                raise ValueError(
+                    "This saved site has no live address. Use saved files, "
+                    "or save the site again to keep its address.")
+        if chosen is not None:
+            chosen = self._sync_profile_connection(chosen, connection)
+        _set_site_connection(site_dir, connection)
+        result = self.servers.status()
+        current = _site_connection(site_dir, chosen)
+        result["site"] = {"name": site_name, "connection": current,
+                          "relay": current == "relay"}
+        return result
 
     def delete_site(self, payload):
         """Delete one saved site folder directly inside the download folder."""
@@ -649,6 +729,36 @@ class App:
                 raise ValueError("That saved site is no longer on disk.")
             if not _is_saved_site(real):
                 raise ValueError("That folder is not a saved site.")
+            using = self.servers.using_folder(real)
+            running = [item for item in using if item.get("running")]
+            confirmed = payload.get("stop_servers")
+            confirmed_files = set()
+            if isinstance(confirmed, list):
+                confirmed_files = {str(item) for item in confirmed}
+            waiting = [item for item in running
+                       if str(item.get("file") or "") not in confirmed_files]
+            if waiting:
+                names = []
+                for item in waiting:
+                    label = str(item.get("name") or item.get("file") or "").strip()
+                    if label and label not in names:
+                        names.append(label)
+                if len(names) == 1:
+                    raise ValueError(
+                        "The server \"%s\" is running for this folder. Stop it "
+                        "first, or confirm that it stops. Its server file stays "
+                        "saved." % names[0])
+                raise ValueError(
+                    "These servers are running for this folder: %s. Stop them "
+                    "first, or confirm that they stop. Their server files stay "
+                    "saved." % ", ".join("\"%s\"" % label for label in names))
+            stopped = []
+            for item in running:
+                file_name = str(item.get("file") or "")
+                if not file_name:
+                    continue
+                self.servers.stop(file_name)
+                stopped.append(str(item.get("name") or file_name))
             freed = _folder_size(real)
             viewers = [(key, value) for key, value in self.viewers.items()
                        if os.path.realpath(key[0]) == real]
@@ -660,23 +770,21 @@ class App:
                 shutil.rmtree(real)
             except OSError as exc:
                 raise ValueError("Could not delete the folder: %s" % exc) from exc
-        return {"ok": True, "name": name, "freed": freed}
+        return {"ok": True, "name": name, "freed": freed,
+                "stopped_servers": stopped}
 
     def open_target(self, payload):
         target = str(payload.get("target") or "")
-        relay = bool(payload.get("relay"))
         with self.lock:
             result = self.result or {}
         if target == "site":
             site_dir = result.get("site_dir") or ""
             if not site_dir:
                 raise ValueError("There is nothing to open yet.")
-            return self._open_viewer(site_dir, result.get("start_file") or "",
-                                     relay=relay)
+            return self._open_site(site_dir, result.get("start_file") or "")
         if target == "site-path":
-            return self._open_viewer(str(payload.get("path") or ""),
-                                     str(payload.get("start") or ""),
-                                     relay=relay)
+            return self._open_site(str(payload.get("path") or ""),
+                                   str(payload.get("start") or ""))
         if target == "folder":
             path = result.get("site_dir") or self.out_root
         elif target == "path":
@@ -724,16 +832,94 @@ class App:
     def servers_status(self):
         return self.servers.status()
 
+    def _saved_site_dir(self, name):
+        name = str(name or "").strip()
+        if (not name or name in (".", "..") or name.startswith(".")
+                or "/" in name or "\\" in name or "\x00" in name):
+            raise ValueError("Choose a saved site.")
+        root = os.path.realpath(self.out_root)
+        target = os.path.join(self.out_root, name)
+        if os.path.islink(target):
+            raise ValueError("That folder is not a saved site.")
+        real = os.path.realpath(target)
+        if os.path.dirname(real) != root or real == root:
+            raise ValueError("That folder is outside the download folder.")
+        if not os.path.isdir(real) or not _is_saved_site(real):
+            raise ValueError("That folder is not a saved site.")
+        return real
+
     def save_server(self, payload):
+        site_name = str(payload.get("site") or "").strip()
+        site_dir = self._saved_site_dir(site_name) if site_name else ""
         saved = self.servers.save(payload)
+        linked = False
+        if site_dir:
+            try:
+                same = (os.path.realpath(os.path.expanduser(
+                    str(saved.get("folder") or ""))) == os.path.realpath(site_dir))
+            except OSError:
+                same = False
+            if same:
+                _set_site_server_file(site_dir, saved.get("file") or "")
+                linked = True
+                if saved.get("mode") in ("files", "relay"):
+                    _set_site_connection(
+                        site_dir,
+                        "relay" if saved.get("mode") == "relay" else "saved")
         result = self.servers.status()
         result["saved"] = saved
+        if site_dir:
+            if linked:
+                chosen = saved
+            else:
+                chosen = self.servers.profile_for_folder(
+                    site_dir, _site_server_file(site_dir)) or {}
+            connection = _site_connection(site_dir, chosen)
+            result["site"] = {
+                "name": site_name,
+                "linked": linked,
+                "server_file": chosen.get("file") or "",
+                "server_name": chosen.get("name") or chosen.get("file") or "",
+                "connection": connection,
+                "relay": connection == "relay",
+            }
+        return result
+
+    def select_site_server(self, payload):
+        site_name = str(payload.get("site") or "").strip()
+        site_dir = self._saved_site_dir(site_name)
+        file_name = os.path.basename(str(payload.get("file") or "").strip())
+        profile = self.servers.profile(file_name)
+        folder = str(profile.get("folder") or "").strip()
+        try:
+            same = bool(folder) and (
+                os.path.realpath(os.path.expanduser(folder))
+                == os.path.realpath(site_dir))
+        except OSError:
+            same = False
+        if not same:
+            raise ValueError("That server does not use this saved site's folder.")
+        _set_site_server_file(site_dir, file_name)
+        if profile.get("mode") in ("files", "relay"):
+            _set_site_connection(
+                site_dir, "relay" if profile.get("mode") == "relay" else "saved")
+        result = self.servers.status()
+        connection = _site_connection(site_dir, profile)
+        result["site"] = {
+            "name": site_name,
+            "linked": True,
+            "server_file": file_name,
+            "server_name": profile.get("name") or file_name,
+            "connection": connection,
+            "relay": connection == "relay",
+        }
         return result
 
     def start_server(self, payload):
         file_name = str(payload.get("file") or "")
-        result = self.servers.start(file_name)
-        status = self.servers.status()
+        with self.lock:
+            result = self.servers.start(file_name)
+            status = self.servers.status()
         status["server"] = result
         return status
 
@@ -827,6 +1013,33 @@ class App:
             raise ValueError("Could not open it.")
         return {"ok": True}
 
+    def _open_site(self, site_dir, start_file=""):
+        folder = os.path.realpath(os.path.expanduser(str(site_dir or "")))
+        profile = None
+        if folder and os.path.isdir(folder):
+            profile = self.servers.profile_for_folder(
+                folder, _site_server_file(folder))
+        connection = _site_connection(folder, profile)
+        relay = connection == "relay"
+        if profile is None:
+            return self._open_viewer(site_dir, start_file, relay=relay)
+        if not self._path_allowed(folder):
+            raise ValueError("That folder is outside the download folder.")
+        file_name = str(profile.get("file") or "")
+        if not file_name:
+            raise ValueError("That server is not in the list.")
+        with self.lock:
+            if profile.get("mode") in ("files", "relay"):
+                started = self.servers.start(file_name, relay=relay)
+            else:
+                started = self.servers.start(file_name)
+            if started.get("kind") == "open":
+                return {"ok": True, "url": started.get("url") or "",
+                        "server": file_name}
+            opened = self.servers.open(file_name)
+        return {"ok": True, "url": opened.get("url") or "",
+                "server": file_name}
+
     def _open_viewer(self, site_dir, start_file="", relay=False):
         site_dir = os.path.realpath(os.path.expanduser(site_dir))
         if not site_dir or not os.path.isdir(site_dir):
@@ -912,6 +1125,66 @@ def _is_saved_site(path):
         return True
     return any(os.path.isfile(os.path.join(path, name))
                for name in ("index.html", "index.htm"))
+
+
+def _site_marker(site_dir):
+    try:
+        with open(os.path.join(site_dir, ".sitegrab"), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _site_server_file(site_dir):
+    return str(_site_marker(site_dir).get("server") or "").strip()
+
+
+def _write_site_marker(site_dir, marker):
+    path = os.path.join(site_dir, ".sitegrab")
+    temp = ""
+    try:
+        fd, temp = tempfile.mkstemp(prefix=".sitegrab-", dir=site_dir, text=True)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(marker, handle, indent=1)
+        os.replace(temp, path)
+        temp = ""
+    except OSError as exc:
+        raise ValueError("Cannot save this site's settings: %s" % exc) from exc
+    finally:
+        if temp:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+
+
+def _set_site_server_file(site_dir, file_name):
+    marker = _site_marker(site_dir)
+    marker["server"] = str(file_name or "").strip()
+    _write_site_marker(site_dir, marker)
+
+
+def _site_connection(site_dir, profile=None):
+    """Return "relay" or "saved" for this saved site."""
+    marker = _site_marker(site_dir)
+    value = str(marker.get("connection") or "").strip().lower()
+    if value in ("saved", "relay"):
+        return value
+    if marker.get("relay") is True:
+        return "relay"
+    if marker.get("relay") is False:
+        return "saved"
+    if profile and profile.get("mode") == "relay":
+        return "relay"
+    return "saved"
+
+
+def _set_site_connection(site_dir, connection):
+    marker = _site_marker(site_dir)
+    marker["connection"] = "relay" if connection == "relay" else "saved"
+    marker.pop("relay", None)
+    _write_site_marker(site_dir, marker)
 
 
 def _folder_size(path):
@@ -1046,6 +1319,8 @@ def make_handler(app):
                     self._json(app.open_target(payload))
                 elif path == "/api/recent/delete":
                     self._json(app.delete_site(payload))
+                elif path == "/api/recent/connection":
+                    self._json(app.set_site_connection(payload))
                 elif path == "/api/folder":
                     self._json(app.choose_folder())
                 elif path == "/api/servers/folder":
@@ -1058,6 +1333,8 @@ def make_handler(app):
                     self._json(app.save_live_copy(payload))
                 elif path == "/api/servers/save":
                     self._json(app.save_server(payload))
+                elif path == "/api/servers/select":
+                    self._json(app.select_site_server(payload))
                 elif path == "/api/servers/start":
                     self._json(app.start_server(payload))
                 elif path == "/api/servers/stop":
@@ -1173,7 +1450,7 @@ PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{app}} - save a website for offline reading</title>
+<title>{{app}} - save a website to read later</title>
 <style>
 :root{--bg:#f5f5f7;--card:#ffffff;--text:#1d1d1f;--muted:#6e6e73;--line:#e3e3e8;--hover:#f0f0f4;--accent:#0071e3;--accent2:#0077ed;--ok:#28a745;--err:#d70015;--shadow:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.06)}
 @media (prefers-color-scheme:dark){:root{--bg:#000000;--card:#1c1c1e;--text:#f5f5f7;--muted:#98989d;--line:#2c2c2e;--hover:#2c2c2e;--accent:#0a84ff;--accent2:#409cff;--ok:#30d158;--err:#ff453a;--shadow:0 1px 2px rgba(0,0,0,.5),0 12px 40px rgba(0,0,0,.5)}}
@@ -1222,6 +1499,11 @@ label.check input{width:16px;height:16px;margin:0;accent-color:var(--accent)}
 .server-log{font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;width:100%}
 .server-note{font-size:12px;color:var(--muted);margin:6px 0 0}
 #server-check-result,#server-message{white-space:pre-wrap;overflow-wrap:anywhere}
+#server-connection-row{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0 12px}
+#server-connection-row legend{font-size:12px;font-weight:600;padding:0 5px}
+#server-connection-row label.check{margin-top:6px}
+#server-connection-row .hint{margin:8px 0 0}
+#result-text{white-space:pre-wrap;overflow-wrap:anywhere}
 #ai-preview{height:auto;max-height:220px}
 textarea{resize:vertical;min-height:38px;font-size:13px}
 .job-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
@@ -1279,7 +1561,7 @@ footer a{color:var(--muted)}
     <div class="logo">↓</div>
     <div>
       <h1>{{app}}</h1>
-      <p class="tagline">Save a whole website and read it offline. Free.</p>
+      <p class="tagline">Save a whole website and read it later. Free.</p>
     </div>
   </header>
 
@@ -1323,7 +1605,6 @@ footer a{color:var(--muted)}
         <label class="wide">Sign-in cookies file (JSON, optional, used with Chrome render)
           <input id="cookies" type="text" placeholder="/Users/you/cookies.json" spellcheck="false">
         </label>
-        <label class="check wide"><input id="relay" type="checkbox"> Fill missing files from the live site when you open a saved page (needs internet, keeps the replies)</label>
         <label class="wide">Skip links that match (one pattern per line)
           <textarea id="exclude" rows="2" placeholder="/tag/&#10;/print/"></textarea>
         </label>
@@ -1401,12 +1682,25 @@ footer a{color:var(--muted)}
     <ul id="recent" class="recent"><li class="small" style="color:var(--muted)">No downloads yet.</li></ul>
   </section>
 
-  <section class="card">
+  <section id="server-card" class="card">
     <div class="card-title">Local servers
       <button id="server-refresh" class="ghost small-btn" type="button">Refresh</button>
     </div>
-    <p class="hint">Choose a template and a folder. Nothing starts by itself. The check marks one likely template and says why. It also runs when you press Start.</p>
+    <p id="server-site-note" class="hint hidden"></p>
+    <fieldset id="server-connection-row" class="hidden">
+      <legend>Connection for this saved site</legend>
+      <div id="server-connection-choices">
+        <label class="check"><input id="site-connection-saved" type="radio" name="site-connection" value="saved" checked> Use saved files</label>
+        <label class="check"><input id="site-connection-relay" type="radio" name="site-connection" value="relay"> Fill missing files from the live site (needs internet)</label>
+        <p class="hint">The relay is off with Use saved files. Saved scripts can still make their own network requests; SiteGrab does not block them. A mode is not fully offline unless network access is blocked and tested.</p>
+      </div>
+      <p id="server-connection-note" class="hint hidden"></p>
+    </fieldset>
+    <p class="hint">Choose a template and a folder. Nothing starts by itself. The folder check is a hint: it reads saved files only and cannot find every request that a script builds while it runs. It marks one likely template and says why, and it runs when you press Start.</p>
     <div class="grid">
+      <label id="server-site-choice-row" class="wide hidden">Configuration for this site
+        <select id="server-site-choice"></select>
+      </label>
       <label class="wide">Template
         <select id="server-template"></select>
       </label>
@@ -1715,26 +2009,69 @@ function finish(result) {
   $("bar").className = ok ? "bar done" : "bar error";
   setState(alreadySaved ? "Up to date."
     : result.stopped ? "Stopped. Part of the site is saved."
-    : ok ? "Done." : "No files were saved.");
-  let text;
+    : ok ? "Download complete." : "No files were saved.");
+  let savedText;
   if (alreadySaved) {
-    text = "Up to date. Checked " + (result.unchanged || 0)
+    savedText = "Up to date. Checked " + (result.unchanged || 0)
       + " files, and none changed. To download new copies, select "
       + "\"Replace files that are already saved\" and start again. "
       + "Use Open site to read the saved copy.";
   } else if (!result.files) {
-    text = "No files were saved. Check the address and the log.";
+    savedText = "No files were saved. Check the address and the log.";
   } else {
     const pages = result.pages === 1 ? "1 page" : result.pages + " pages";
     const files = result.files === 1 ? "1 file" : result.files + " files";
-    text = result.pages > 0
+    savedText = result.pages > 0
       ? "Saved " + files + ", including " + pages + " (" + fmtBytes(result.bytes) + ") in " + fmtTime(result.seconds) + "."
       : "Saved " + files + " (" + fmtBytes(result.bytes) + ") in " + fmtTime(result.seconds) + ".";
   }
-  if (result.errors) text += " " + result.errors + (result.errors === 1 ? " link failed." : " links failed.");
-  text += " " + skipReport(result);
-  if (result.missing) text += " " + missingText(result.missing);
-  $("result-text").textContent = text;
+  const lines = [];
+  if (alreadySaved) {
+    lines.push(savedText);
+    lines.push("Some features may still need the original website.");
+  } else if (!result.files) {
+    lines.push(savedText);
+  } else {
+    lines.push(result.stopped
+      ? "Some features may still need the original website."
+      : "Download complete. Some features may still need the original website.");
+    lines.push(savedText);
+  }
+  const failed = Array.isArray(result.error_messages) ? result.error_messages : [];
+  if (result.errors) {
+    lines.push("");
+    lines.push("Failed files (" + result.errors + "):");
+    failed.slice(0, 6).forEach((message) => lines.push("  - " + message));
+    const failedMore = result.errors - Math.min(6, failed.length);
+    if (failedMore > 0) lines.push("  ... and " + failedMore + " more. See the log.");
+  }
+  if (result.missing) {
+    lines.push("");
+    lines.push(missingText(result.missing));
+  }
+  const skipped = Array.isArray(result.skipped_messages) ? result.skipped_messages : [];
+  lines.push("");
+  lines.push(skipReport(result));
+  if (skipped.length) {
+    skipped.slice(0, 6).forEach((message) => lines.push("  - " + message));
+    const skippedTotal = Number(result.skipped_total) || skipped.length;
+    const skippedMore = skippedTotal - Math.min(6, skipped.length);
+    if (skippedMore > 0) lines.push("  ... and " + skippedMore + " more.");
+  }
+  if (ok) {
+    const check = result.live_check || {};
+    const live = Array.isArray(check.live_requests) ? check.live_requests : [];
+    lines.push("");
+    if (check.reason) lines.push("Folder check: " + check.reason);
+    if (live.length) {
+      lines.push("Possible live requests found by the folder check:");
+      live.slice(0, 6).forEach((item) => lines.push("  - " + item));
+    } else {
+      lines.push("The folder check found no live requests in the saved files.");
+    }
+    lines.push(check.hint || "The folder check is a hint. It reads saved files only and cannot find every request that a script builds while it runs.");
+  }
+  $("result-text").textContent = lines.join("\n");
   $("open-site").disabled = !result.start_file;
   $("result").classList.remove("hidden");
   $("queue-message").textContent = "";
@@ -1796,10 +2133,16 @@ async function loadRecent() {
       size.className = "size";
       size.textContent = fmtBytes(site.size);
       row.appendChild(size);
+      if (site.server_file) {
+        const linked = document.createElement("span");
+        linked.className = "badge";
+        linked.textContent = "Server: " + (site.server_name || "saved");
+        row.appendChild(linked);
+      }
 
       const actions = document.createElement("span");
       actions.className = "actions";
-      if (site.start_file) {
+      if (site.start_file || site.server_file) {
         const open = document.createElement("button");
         open.className = "ghost small-btn";
         open.type = "button";
@@ -1813,11 +2156,18 @@ async function loadRecent() {
       folder.textContent = "Folder";
       folder.addEventListener("click", () => openPath(site.path));
       actions.appendChild(folder);
+      const settings = document.createElement("button");
+      settings.className = "ghost small-btn";
+      settings.type = "button";
+      settings.textContent = "Settings";
+      settings.title = "Server settings for this saved site";
+      settings.addEventListener("click", () => openSiteSettings(site));
+      actions.appendChild(settings);
       const remove = document.createElement("button");
       remove.className = "ghost small-btn danger";
       remove.type = "button";
       remove.textContent = "Delete";
-      remove.addEventListener("click", () => deleteSite(site.name, site.size));
+      remove.addEventListener("click", () => deleteSite(site.name, site.size, site.servers || []));
       actions.appendChild(remove);
       row.appendChild(actions);
 
@@ -1828,14 +2178,46 @@ async function loadRecent() {
   }
 }
 
-async function deleteSite(name, size) {
+async function deleteSite(name, size, servers) {
   const label = name || "this saved site";
-  if (!confirm("Delete \"" + label + "\" (" + fmtBytes(size) + ")?\n\n"
-      + "This removes only this saved site's folder and its files. "
-      + "It cannot be undone.")) return;
+  let items = servers || [];
   try {
-    await api("/api/recent/delete", {name});
+    const recent = await api("/api/recent");
+    const site = (recent.sites || []).find((item) => item.name === name);
+    if (site) items = site.servers || [];
+  } catch (err) {
+    /* use the server list from the row */
+  }
+  const running = items.filter((item) => item.running);
+  const stopped = items.filter((item) => !item.running);
+  let text = "Delete \"" + label + "\" (" + fmtBytes(size) + ")?\n\n";
+  const runningNames = running.map((item) => "\"" + (item.name || item.file) + "\"").join(", ");
+  const stoppedNames = stopped.map((item) => "\"" + (item.name || item.file) + "\"").join(", ");
+  if (running.length === 1) {
+    text += "The server " + runningNames + " is running for this folder. "
+      + "It stops before the folder is deleted. Its server file stays saved.\n\n";
+  } else if (running.length > 1) {
+    text += "These servers are running for this folder: " + runningNames + ". "
+      + "They stop before the folder is deleted. Their server files stay saved.\n\n";
+  }
+  if (stopped.length === 1) {
+    text += "The saved server " + stoppedNames + " uses this folder. "
+      + "Its server file stays saved.\n\n";
+  } else if (stopped.length > 1) {
+    text += "These saved servers use this folder: " + stoppedNames + ". "
+      + "Their server files stay saved.\n\n";
+  }
+  text += "This removes only this saved site's folder and its files. "
+    + "It cannot be undone.";
+  if (!confirm(text)) return;
+  try {
+    await api("/api/recent/delete", {
+      name: name,
+      stop_servers: running.map((item) => item.file)
+    });
     await loadRecent();
+    if (running.length) loadServers();
+    if (settingsSite && settingsSite.name === name) clearSiteSettings();
   } catch (err) {
     alert(err.message);
   }
@@ -1852,9 +2234,181 @@ async function openPath(path) {
 async function openSite(siteDir, startFile) {
   try {
     await api("/api/open", {target: "site-path", path: siteDir,
-      start: startFile || "", relay: $("relay").checked});
+      start: startFile || ""});
   } catch (err) {
     alert(err.message);
+  }
+}
+
+function siteConnectionIsRelay(site) {
+  return !!site && (site.connection === "relay" || site.relay === true);
+}
+
+function applySiteConnectionInfo(site, info) {
+  if (!site || !info || !info.connection) return;
+  const relay = info.connection === "relay" || info.relay === true;
+  site.connection = relay ? "relay" : "saved";
+  site.relay = relay;
+}
+
+function showSiteConnection(site, mode) {
+  const row = $("server-connection-row");
+  if (!row) return;
+  if (!site) {
+    row.classList.add("hidden");
+    return;
+  }
+  const local = !mode || mode === "files" || mode === "relay";
+  $("server-connection-choices").classList.toggle("hidden", !local);
+  const note = $("server-connection-note");
+  if (local) {
+    note.textContent = "";
+    note.classList.add("hidden");
+  } else if (mode === "open") {
+    note.textContent = "Live site only opens the live address, so it needs internet. The saved-files choice does not apply.";
+    note.classList.remove("hidden");
+  } else {
+    note.textContent = "This server type does not use the saved-files connection choice.";
+    note.classList.remove("hidden");
+  }
+  const relay = siteConnectionIsRelay(site);
+  $("site-connection-saved").checked = !relay;
+  $("site-connection-relay").checked = relay;
+  row.classList.remove("hidden");
+}
+
+async function saveSiteConnection(relay) {
+  if (!settingsSite) return;
+  const previous = siteConnectionIsRelay(settingsSite);
+  const siteName = settingsSite.name;
+  try {
+    const data = await api("/api/recent/connection", {
+      name: siteName, connection: relay ? "relay" : "saved",
+    });
+    applySiteConnectionInfo(settingsSite, data.site || {});
+    if (Array.isArray(data.servers)) renderServers(data);
+    if (settingsSite.server_file) {
+      const profile = (serverItems || []).find(
+        (item) => item.file === settingsSite.server_file);
+      if (profile) {
+        editServer(profile, true);
+        setSiteSettingsNote(settingsSite);
+        populateSiteChoices(settingsSite, siteProfilesFor(settingsSite), profile.file);
+      }
+    }
+    showSiteConnection(settingsSite, $("server-mode").value);
+    if (siteConnectionIsRelay(settingsSite)) {
+      showServerMessage("Connection for saved site \u201c" + settingsSite.name
+        + "\u201d: Fill missing files from the live site. This needs internet.");
+    } else {
+      showServerMessage("Connection for saved site \u201c" + settingsSite.name
+        + "\u201d: Use saved files. Saved scripts can still make their own network requests.");
+    }
+    loadRecent();
+  } catch (err) {
+    if (settingsSite) {
+      settingsSite.connection = previous ? "relay" : "saved";
+      settingsSite.relay = previous;
+      showSiteConnection(settingsSite, $("server-mode").value);
+    }
+    showServerMessage(err.message, true);
+  }
+}
+
+function setSiteSettingsNote(site) {
+  const note = $("server-site-note");
+  if (!note) return;
+  if (site) {
+    note.textContent = "Settings for saved site \u201c" + site.name
+      + "\u201d. Open uses this server configuration. Standalone profiles stay in this list.";
+    note.classList.remove("hidden");
+  } else {
+    note.textContent = "";
+    note.classList.add("hidden");
+  }
+}
+
+function clearSiteSettings() {
+  settingsSite = null;
+  setSiteSettingsNote(null);
+  showSiteConnection(null);
+  const row = $("server-site-choice-row");
+  if (row) row.classList.add("hidden");
+  const choice = $("server-site-choice");
+  if (choice) choice.textContent = "";
+  siteProfileChoices = [];
+}
+
+function siteFolderKey(path) {
+  return String(path || "").replace(/\/+$/, "");
+}
+
+function populateSiteChoices(site, profiles, selectedFile) {
+  const row = $("server-site-choice-row");
+  const select = $("server-site-choice");
+  siteProfileChoices = profiles || [];
+  if (!site || siteProfileChoices.length < 2) {
+    select.textContent = "";
+    row.classList.add("hidden");
+    return;
+  }
+  select.textContent = "";
+  siteProfileChoices.forEach((item) => {
+    const option = document.createElement("option");
+    option.value = item.file;
+    option.textContent = (item.name || item.file)
+      + (item.running ? " (Running)" : " (Saved)");
+    select.appendChild(option);
+  });
+  select.value = selectedFile
+    && siteProfileChoices.some((item) => item.file === selectedFile)
+    ? selectedFile : siteProfileChoices[0].file;
+  row.classList.remove("hidden");
+}
+
+function siteProfilesFor(site) {
+  const path = siteFolderKey(site.path);
+  return (serverItems || []).filter(
+    (item) => item.folder && siteFolderKey(item.folder) === path);
+}
+
+async function openSiteSettings(site) {
+  const card = $("server-card");
+  if (card && card.scrollIntoView) card.scrollIntoView({block: "start"});
+  let fresh = site;
+  try {
+    const recent = await api("/api/recent");
+    const found = (recent.sites || []).find((item) => item.name === site.name);
+    if (found) fresh = found;
+    const data = await api("/api/servers");
+    renderServers(data);
+  } catch (err) {
+    showServerMessage(err.message, true);
+    return;
+  }
+  const profiles = siteProfilesFor(fresh);
+  const profile = fresh.server_file
+    ? (serverItems || []).find((item) => item.file === fresh.server_file) : null;
+  if (profile) {
+    settingsSite = fresh;
+    editServer(profile, true);
+    setSiteSettingsNote(fresh);
+    showSiteConnection(fresh, profile.mode);
+    populateSiteChoices(fresh, profiles, profile.file);
+    showServerMessage("Settings for saved site \u201c" + fresh.name
+      + "\u201d. Server: " + (profile.name || profile.file)
+      + ". Press Save changes to keep changes, or Cancel edit to close.");
+  } else {
+    resetServerForm();
+    settingsSite = fresh;
+    setSiteSettingsNote(fresh);
+    showSiteConnection(fresh, $("server-mode").value);
+    populateSiteChoices(fresh, profiles, "");
+    $("server-folder").value = fresh.path || "";
+    $("server-name").value = fresh.name || "";
+    showServerMessage("No server is saved for \u201c" + fresh.name
+      + "\u201d. The folder check shows a likely setup. Press Add server to save it.");
+    checkFolder();
   }
 }
 
@@ -2184,7 +2738,7 @@ $("stop").addEventListener("click", async () => {
 });
 
 $("open-site").addEventListener("click", async () => {
-  try { await api("/api/open", {target: "site", relay: $("relay").checked}); }
+  try { await api("/api/open", {target: "site"}); }
   catch (err) { alert(err.message); }
 });
 
@@ -2229,6 +2783,9 @@ $("quit").addEventListener("click", async () => {
 
 let serverTemplates = {};
 let serverReady = false;
+let serverItems = [];
+let siteProfileChoices = [];
+let settingsSite = null;
 let appliedTemplateId = "";
 let lastLikely = "";
 let lastLiveCopy = null;
@@ -2315,6 +2872,7 @@ function updateServerFields() {
   $("server-start").placeholder = mode === "code" ? "server.py" : "index.html";
   $("server-target-row").title = mode === "relay"
     ? "Optional. Empty uses the saved site's own address." : "";
+  if (settingsSite) showSiteConnection(settingsSite, mode);
 }
 
 function applyTemplate(id, keepFolderAndName) {
@@ -2383,6 +2941,7 @@ function serverFields() {
 }
 
 function resetServerForm() {
+  clearSiteSettings();
   $("server-file").value = "";
   $("server-save").textContent = "Add server";
   $("server-cancel").classList.add("hidden");
@@ -2392,7 +2951,8 @@ function resetServerForm() {
   showServerMessage("");
 }
 
-function editServer(item) {
+function editServer(item, keepSite) {
+  if (!keepSite) clearSiteSettings();
   let templateId = item.template;
   if (!serverTemplates[templateId]) {
     templateId = Object.keys(serverTemplates).find(
@@ -2423,14 +2983,38 @@ function editServer(item) {
 
 async function saveServer() {
   $("server-save").disabled = true;
+  const payload = serverFields();
+  if (settingsSite) payload.site = settingsSite.name;
   try {
-    const data = await api("/api/servers/save", serverFields());
+    const data = await api("/api/servers/save", payload);
     const saved = data.saved || {};
     renderServers(data);
     $("server-file").value = "";
     $("server-save").textContent = "Add server";
     $("server-cancel").classList.add("hidden");
-    showServerMessage("Saved " + (saved.name || "server") + ".");
+    const savedSite = data.site || {};
+    if (settingsSite) {
+      settingsSite.server_file = savedSite.server_file || "";
+      settingsSite.server_name = savedSite.server_name || "";
+      applySiteConnectionInfo(settingsSite, savedSite);
+      showSiteConnection(settingsSite, $("server-mode").value);
+      if (savedSite.linked) {
+        setSiteSettingsNote(settingsSite);
+        populateSiteChoices(settingsSite, siteProfilesFor(settingsSite),
+          settingsSite.server_file);
+        showServerMessage("Saved " + (saved.name || "server")
+          + ". Open for saved site \u201c" + settingsSite.name
+          + "\u201d uses this server.");
+      } else {
+        showServerMessage("Saved " + (saved.name || "server")
+          + ". Its folder is not this saved site's folder, so Open for \u201c"
+          + settingsSite.name + "\u201d still uses the previous setup.");
+      }
+      loadRecent();
+    } else {
+      showServerMessage("Saved " + (saved.name || "server") + ".");
+      loadRecent();
+    }
   } catch (err) {
     showServerMessage(err.message, true);
   }
@@ -2446,7 +3030,7 @@ async function checkFolder() {
   const editingFile = $("server-file").value;
   $("server-check").disabled = true;
   showCheckResult("Checking the folder…");
-  if (!editingFile) showServerMessage("");
+  if (!editingFile && !settingsSite) showServerMessage("");
   try {
     const data = await api("/api/servers/check", {
       folder: folder, template: $("server-template").value
@@ -2461,7 +3045,13 @@ async function checkFolder() {
     updateServerFields();
     markLikely(data.template);
     const title = template ? template.title : data.template;
-    showCheckResult("Likely: " + title + ". " + data.reason + " " + (data.network || ""));
+    const live = Array.isArray(data.live_requests) ? data.live_requests : [];
+    let checkText = "Hint: likely " + title + ". " + data.reason + " " + (data.network || "");
+    if (live.length) {
+      checkText += "\nPossible live requests: " + live.slice(0, 4).join("; ") + ".";
+    }
+    if (data.hint) checkText += "\n" + data.hint;
+    showCheckResult(checkText);
     showLiveOffer(!!(data.needs_live || data.template === "live-only"));
     if (data.read_only) $("server-readonly").checked = true;
   } catch (err) {
@@ -2502,7 +3092,7 @@ async function startServer(file) {
       showServerMessage("Opened the live site.");
     } else if (started.warning) {
       showServerMessage("Started. " + started.warning
-        + " The server runs, but pages that need the live site will not work offline.");
+        + " The server runs, but pages that need the live site will not work without it.");
     } else {
       showServerMessage("Started. Press Open to view it.");
     }
@@ -2536,6 +3126,7 @@ async function deleteServer(file, name) {
     const data = await api("/api/servers/delete", {file});
     renderServers(data);
     showServerMessage("Removed.");
+    loadRecent();
   } catch (err) {
     showServerMessage(err.message, true);
   }
@@ -2686,7 +3277,8 @@ function renderServers(data) {
     updateServerFields();
   }
   if (lastLikely) markLikely(lastLikely);
-  renderServerList(data.servers || []);
+  serverItems = data.servers || [];
+  renderServerList(serverItems);
 }
 
 async function loadServers() {
@@ -2827,7 +3419,7 @@ $("server-live-open").addEventListener("click", async () => {
   if (!lastLiveCopy) return;
   try {
     await api("/api/open", {target: "site-path", path: lastLiveCopy.site_dir,
-      start: lastLiveCopy.start_file || "", relay: false});
+      start: lastLiveCopy.start_file || ""});
   } catch (err) { showServerMessage(err.message, true); }
 });
 $("server-live-folder").addEventListener("click", async () => {
@@ -2842,6 +3434,42 @@ $("server-check").addEventListener("click", checkFolder);
 $("server-starter").addEventListener("click", writeStarter);
 $("server-save").addEventListener("click", saveServer);
 $("server-cancel").addEventListener("click", resetServerForm);
+$("site-connection-saved").addEventListener("change", () => {
+  if ($("site-connection-saved").checked) saveSiteConnection(false);
+});
+$("site-connection-relay").addEventListener("change", () => {
+  if ($("site-connection-relay").checked) saveSiteConnection(true);
+});
+$("server-site-choice").addEventListener("change", async () => {
+  const select = $("server-site-choice");
+  const file = select.value;
+  if (!settingsSite || !file) return;
+  const current = (serverItems || []).find((item) => item.file === file)
+    || siteProfileChoices.find((item) => item.file === file);
+  if (!current) return;
+  select.disabled = true;
+  try {
+    const data = await api("/api/servers/select", {
+      site: settingsSite.name, file,
+    });
+    renderServers(data);
+    const updated = (serverItems || []).find((item) => item.file === file) || current;
+    settingsSite.server_file = file;
+    settingsSite.server_name = updated.name || file;
+    applySiteConnectionInfo(settingsSite, data.site || {});
+    editServer(updated, true);
+    setSiteSettingsNote(settingsSite);
+    showSiteConnection(settingsSite, updated.mode);
+    populateSiteChoices(settingsSite, siteProfilesFor(settingsSite), file);
+    showServerMessage("Open for saved site \u201c" + settingsSite.name
+      + "\u201d uses " + (updated.name || file)
+      + ". Press Save changes to edit this configuration.");
+    loadRecent();
+  } catch (err) {
+    showServerMessage(err.message, true);
+  }
+  select.disabled = false;
+});
 $("ai-enabled").addEventListener("change", () => {
   $("ai-fill").disabled = !$("ai-enabled").checked;
 });

@@ -1,5 +1,5 @@
 # SiteGrab template: Files
-# Serve a saved website folder as it is, for offline reading.
+# Serve a saved website folder from this Mac.
 # Change only the value after the = sign.
 # A folder starts with / or ~. Port 0 means any free port.
 

@@ -490,6 +490,23 @@ window.addEventListener('resize', loadMore);
 </html>
 """
 SCROLL_DATA = b'{"text": "Text loaded on scroll"}\n'
+STOCK_PAGE = b"""<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Stock page</title>
+<link rel="stylesheet" href="/completion.css"></head>
+<body>
+<h1>Stock page</h1>
+<p id="price">Loading price...</p>
+<script>
+const symbol = "ABC";
+fetch("https://quotes.example/api/stock?symbol=" + symbol)
+  .then((r) => r.json())
+  .then((data) => { document.getElementById("price").textContent = data.price; });
+</script>
+</body>
+</html>
+"""
+STOCK_CSS = b"h1 { color: #245; }\n"
 SEARCH_PAGE = """<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Searchable Atlas</title>
@@ -715,6 +732,8 @@ def routes():
         "/media/clip.mp4": ("video/mp4", b"\x00\x00\x00\x18ftypmp42fake-video"),
         "/media/poster.png": ("image/png", PNG),
         "/rendered.html": ("text/html; charset=utf-8", RENDER_PAGE),
+        "/completion.html": ("text/html; charset=utf-8", STOCK_PAGE),
+        "/completion.css": ("text/css", STOCK_CSS),
         "/scroll.html": ("text/html; charset=utf-8", SCROLL_PAGE),
         "/scroll-endless.html": ("text/html; charset=utf-8", SCROLL_ENDLESS),
         "/searchable.html": ("text/html; charset=utf-8", SEARCH_PAGE),
@@ -1224,6 +1243,38 @@ def main():
                          result.skip_reasons),
                      repr(result.skip_reasons)):
             failures.append("end report first crawl")
+
+        if not check("skipped links are named with their reasons",
+                     any("secret/page.html" in item
+                         and "blocked by robots.txt" in item
+                         for item in result.to_dict().get("skipped_messages") or []),
+                     repr(result.to_dict().get("skipped_messages"))[:240]):
+            failures.append("skipped link names")
+        if not check("failed files are named in the result",
+                     any("missing.html" in item
+                         for item in result.to_dict().get("error_messages") or []),
+                     repr(result.error_messages[:3])):
+            failures.append("failed file names")
+
+        stock_result, _stock_events = crawl(url + "completion.html",
+                                            tmp / "run-completion", 0,
+                                            robots=False, sitemap=False)
+        stock_dict = stock_result.to_dict()
+        stock_hints = (stock_dict.get("live_check") or {}).get("live_requests") or []
+        stock_site = Path(stock_result.site_dir)
+        if not check("download report names a live request even with zero errors",
+                     stock_result.errors == 0
+                     and (stock_site / "completion.html").is_file()
+                     and (stock_site / "completion.css").is_file()
+                     and (stock_dict.get("live_check") or {}).get("hint")
+                     == servers_module.CHECK_HINT
+                     and (stock_dict.get("live_check") or {}).get("needs_live") is True
+                     and "asks another host" in ((stock_dict.get("live_check") or {})
+                                                  .get("reason") or "")
+                     and any("quotes.example/api/stock" in item
+                             and "another host" in item for item in stock_hints),
+                     repr(stock_hints)[:300]):
+            failures.append("completion live hint")
 
         problems = link_problems(site, allow_missing={"missing.html", "deep.html"})
         if not check("all saved links point at saved files", not problems,
@@ -1770,11 +1821,27 @@ def main():
         )
         if not check("bad Content-Length values are rejected", length_checks):
             failures.append("webui content length")
-        webui_app = webui_module.App(str(tmp / "webui-root"), "")
+        conn_root = tmp / "webui-root"
+        conn_site = conn_root / "conn-site"
+        conn_site.mkdir(parents=True)
+        (conn_site / "index.html").write_text("<h1>Conn</h1>\n", encoding="utf-8")
+        (conn_site / ".sitegrab").write_text(json.dumps({
+            "url": "https://conn.example/", "start": "index.html", "paths": {},
+        }), encoding="utf-8")
+        webui_app = webui_module.App(str(conn_root), "")
         webui_page = webui_app.page()
-        if not check("web interface has a live relay choice",
-                     'id="relay"' in webui_page
-                     and 'relay: $("relay").checked' in webui_page):
+        if not check("download options no longer hide a global relay switch",
+                     'id="relay"' not in webui_page
+                     and 'relay: $("relay").checked' not in webui_page
+                     and 'id="server-connection-row"' in webui_page
+                     and 'id="site-connection-saved"' in webui_page
+                     and 'id="site-connection-relay"' in webui_page
+                     and "Use saved files" in webui_page
+                     and "Fill missing files from the live site" in webui_page
+                     and "needs internet" in webui_page
+                     and "Saved scripts can still make their own network requests" in webui_page
+                     and "/api/recent/connection" in webui_page
+                     and "saveSiteConnection" in webui_page):
             failures.append("webui relay")
         relay_flags = []
         real_open_viewer = webui_app._open_viewer
@@ -1783,11 +1850,24 @@ def main():
             relay_flags.append(relay) or {"ok": True})
         try:
             webui_app.open_target({"target": "site-path",
-                                   "path": str(relay_site), "relay": True})
+                                   "path": str(conn_site), "relay": True})
+            saved_conn = webui_app.set_site_connection({"name": "conn-site",
+                                                        "connection": "relay"})
+            webui_app.open_target({"target": "site-path",
+                                   "path": str(conn_site)})
+            saved_saved = webui_app.set_site_connection({"name": "conn-site",
+                                                         "relay": False})
+            webui_app.open_target({"target": "site-path",
+                                   "path": str(conn_site)})
         finally:
             webui_app._open_viewer = real_open_viewer
-        if not check("web interface passes the relay choice",
-                     relay_flags == [True], str(relay_flags)):
+        conn_marker = json.loads((conn_site / ".sitegrab").read_text("utf-8"))
+        if not check("saved site connection is remembered per site and used by Open",
+                     relay_flags == [False, True, False]
+                     and saved_conn.get("site", {}).get("relay") is True
+                     and saved_saved.get("site", {}).get("connection") == "saved"
+                     and conn_marker.get("connection") == "saved",
+                     repr((relay_flags, saved_conn, saved_saved))[:240]):
             failures.append("webui relay pass")
         webui_server = ThreadingHTTPServer(("127.0.0.1", 0),
                                           webui_module.make_handler(webui_app))
@@ -3165,6 +3245,26 @@ def main():
                      and "Skipped 0." in finished.stdout,
                      (finished.stdout or "").strip()[:240]):
             failures.append("CLI end report")
+        if not check("CLI report says features may still need the original website",
+                     "Download complete. Some features may still need the original website."
+                     in finished.stdout
+                     and "folder check is a hint" in finished.stdout.lower(),
+                     (finished.stdout or "").strip()[-400:]):
+            failures.append("CLI completion note")
+        stock_cli = subprocess.run(
+            [sys.executable, str(ROOT / "bin" / "sitegrab"),
+             url + "completion.html", "-d", "0", "-q", "--no-sitemap",
+             "-o", str(tmp / "cli-completion")],
+            capture_output=True, text=True, timeout=120)
+        if not check("CLI report shows a possible live request and calls it a hint",
+                     stock_cli.returncode == 0
+                     and "quotes.example/api/stock" in stock_cli.stdout
+                     and "Possible live requests" in stock_cli.stdout
+                     and "Folder check:" in stock_cli.stdout
+                     and "asks another host" in stock_cli.stdout
+                     and "folder check is a hint" in stock_cli.stdout.lower(),
+                     (stock_cli.stdout + stock_cli.stderr).strip()[-400:]):
+            failures.append("CLI live request note")
         cli_site = next((tmp / "cli").rglob("index.html")).parent
         (cli_site / ".DS_Store").mkdir()
         (cli_site / ".DS_Store" / "nested").write_bytes(b"mac metadata")
@@ -4013,6 +4113,63 @@ def main():
         if not check("type check picks Live site only for a WebSocket",
                      ws_check["template"] == "live-only"):
             failures.append("type check websocket")
+        if not check("folder check calls itself a hint and names live requests",
+                     ws_check.get("hint") == servers_module.CHECK_HINT
+                     and any("WebSocket connection to wss://example.org/socket" in item
+                             for item in ws_check.get("live_requests") or []),
+                     repr(ws_check.get("live_requests"))[:240]):
+            failures.append("folder check hint")
+        comment_site = tmp / "server-comment"
+        comment_site.mkdir()
+        (comment_site / "index.html").write_text(
+            '<script>// fetch("/comment-only.png") is only a comment.\n</script>\n',
+            encoding="utf-8")
+        comment_check = servers_module.recommend(str(comment_site))
+        if not check("folder check ignores requests in comments",
+                     not any("comment-only" in item
+                             for item in comment_check.get("live_requests") or []),
+                     repr(comment_check.get("live_requests"))[:240]):
+            failures.append("folder check comments")
+        literal_site = tmp / "server-literal"
+        (literal_site / "api").mkdir(parents=True)
+        (literal_site / "api" / "stocks.html").write_text("{}", encoding="utf-8")
+        (literal_site / "index.html").write_text(
+            '<script>fetch("/api/stocks")</script>\n', encoding="utf-8")
+        (literal_site / ".sitegrab").write_text(json.dumps({
+            "url": "https://example.com/", "start": "index.html",
+        }), encoding="utf-8")
+        literal_check = servers_module.recommend(str(literal_site))
+        if not check("folder check does not call a literal saved request run time built",
+                     not any("built at run time" in item
+                             for item in literal_check.get("live_requests") or [])
+                     and literal_check["template"] == "relay",
+                     repr(literal_check.get("live_requests"))[:240]):
+            failures.append("folder check literal")
+        dup_site = tmp / "server-dup"
+        dup_site.mkdir()
+        for dup_name in ("index.html", "other.html"):
+            (dup_site / dup_name).write_text(
+                '<script>fetch("https://api.example.org/data")</script>\n',
+                encoding="utf-8")
+        dup_requests = servers_module.recommend(str(dup_site)).get("live_requests") or []
+        if not check("folder check lists one hint for the same request",
+                     len([item for item in dup_requests
+                          if "api.example.org/data" in item]) == 1,
+                     repr(dup_requests)[:240]):
+            failures.append("folder check duplicate hint")
+        xhr_site = tmp / "server-xhr"
+        xhr_site.mkdir()
+        (xhr_site / "app.js").write_text(
+            'var x = new XMLHttpRequest(); x.open("POST", "/run");\n',
+            encoding="utf-8")
+        (xhr_site / "index.html").write_text(
+            '<script src="app.js"></script>\n', encoding="utf-8")
+        xhr_hints = servers_module.recommend(str(xhr_site)).get("live_requests") or []
+        if not check("folder check does not list one POST request twice",
+                     any("XHR POST request: /run" in item for item in xhr_hints)
+                     and not any("script POST request" in item for item in xhr_hints),
+                     repr(xhr_hints)[:240]):
+            failures.append("folder check POST duplicate")
         if not check("live check says in plain words that a live server is needed",
                      ws_check.get("needs_live") is True
                      and ws_check.get("message") == servers_module.NEEDS_LIVE
@@ -5019,6 +5176,37 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                      and "fmtBytes(site.size)" in ui_page
                      and "This removes only this saved site's folder" in ui_page):
             failures.append("page recent delete")
+        if not check("page Delete names a running server and keeps its server file",
+                     "is running for this folder" in ui_page
+                     and "server file stays saved" in ui_page
+                     and "site.servers" in ui_page
+                     and "stop_servers" in ui_page):
+            failures.append("page recent delete server")
+        if not check("page has Settings beside each saved site and links Open",
+                     "openSiteSettings" in ui_page
+                     and 'settings.textContent = "Settings"' in ui_page
+                     and "Server settings for this saved site" in ui_page
+                     and "Open uses this server configuration" in ui_page
+                     and 'id="server-card"' in ui_page
+                     and 'id="server-site-note"' in ui_page
+                     and "site.server_file" in ui_page
+                     and "settingsSite.name" in ui_page
+                     and '$("server-folder").value = fresh.path' in ui_page
+                     and "payload.site = settingsSite.name" in ui_page
+                     and 'id="server-site-choice"' in ui_page
+                     and "/api/servers/select" in ui_page
+                     and "savedSite.linked" in ui_page
+                     and "Server: " in ui_page
+                     and 'id="server-connection-row"' in ui_page
+                     and 'id="server-connection-choices"' in ui_page
+                     and 'id="server-connection-note"' in ui_page
+                     and "Use saved files" in ui_page
+                     and "Fill missing files from the live site" in ui_page
+                     and "needs internet" in ui_page
+                     and "Saved scripts can still make their own network requests" in ui_page
+                     and "Live site only opens the live address, so it needs internet" in ui_page
+                     and "This server type does not use the saved-files connection choice" in ui_page):
+            failures.append("page site settings")
         if not check("page has Pause, Resume and queue controls",
                      'id="pause"' in ui_page and 'id="resume"' in ui_page
                      and 'id="queue-add"' in ui_page and 'id="queue-card"' in ui_page
@@ -5085,6 +5273,22 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                      and "Skipped 0." in ui_page
                      and "started.warning" in ui_page):
             failures.append("page skip report")
+        if not check("page completion explains offline limits and lists details",
+                     "Download complete. Some features may still need the original website." in ui_page
+                     and "Failed files (" in ui_page
+                     and "result.skipped_messages" in ui_page
+                     and "Possible live requests found by the folder check:" in ui_page
+                     and "The folder check found no live requests in the saved files." in ui_page
+                     and "result.live_check" in ui_page
+                     and "Folder check: " in ui_page
+                     and "check.reason" in ui_page):
+            failures.append("page completion limits")
+        if not check("page treats the folder check as a hint",
+                     "Hint: likely " in ui_page
+                     and "data.hint" in ui_page
+                     and "Possible live requests:" in ui_page
+                     and "cannot find every request that a script builds" in ui_page):
+            failures.append("page check hint")
         if not check("page has the page picker before download",
                      'id="picker"' in ui_page
                      and 'id="picker-groups"' in ui_page
@@ -5322,6 +5526,100 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                                      for item in ui_recent_after.get("sites") or []),
                          repr(ui_deleted)[:200]):
                 failures.append("delete site")
+            ui_server_site = tmp / "ui-downloads" / "server-delete"
+            ui_server_site.mkdir(parents=True, exist_ok=True)
+            (ui_server_site / "index.html").write_text("<h1>Server site</h1>",
+                                                       encoding="utf-8")
+            (ui_server_site / ".sitegrab").write_text(
+                json.dumps({"url": "https://server-delete.example/",
+                            "start": "index.html"}),
+                encoding="utf-8")
+            status, ui_server_saved = ui_call("/api/servers/save", {
+                "name": "Delete test server", "template": "files",
+                "mode": "files", "folder": str(ui_server_site), "port": "0",
+                "start": "index.html", "spa": "no", "read_only": "no",
+                "cookies": "", "target": "", "command": "", "file": "",
+            })
+            server_delete_file = (ui_server_saved.get("saved") or {}).get("file") or ""
+            status_start, ui_server_started = ui_call(
+                "/api/servers/start", {"file": server_delete_file})
+            server_delete_url = ((ui_server_started.get("server") or {}).get("url")
+                                 or "")
+            served_before = False
+            if server_delete_url:
+                try:
+                    with urllib.request.urlopen(server_delete_url, timeout=10) as response:
+                        served_before = b"Server site" in response.read()
+                except OSError:
+                    served_before = False
+            status_srv_recent, ui_srv_recent = ui_call("/api/recent")
+            srv_recent_item = next((item for item in ui_srv_recent.get("sites") or []
+                                    if item.get("name") == "server-delete"), {})
+            if not check("recent downloads show a saved server that uses the site",
+                         status == 200 and bool(server_delete_file)
+                         and status_start == 200
+                         and served_before
+                         and any(item.get("file") == server_delete_file
+                                 and item.get("name") == "Delete test server"
+                                 and item.get("running") is True
+                                 for item in srv_recent_item.get("servers") or []),
+                         repr(srv_recent_item)[:300]):
+                failures.append("recent site server")
+            status_block, ui_delete_blocked = ui_call(
+                "/api/recent/delete", {"name": "server-delete"})
+            status_srv_block, ui_srv_block = ui_call("/api/servers")
+            block_running = any(
+                item.get("file") == server_delete_file
+                and item.get("running") is True
+                for item in ui_srv_block.get("servers") or [])
+            served_blocked = False
+            if server_delete_url:
+                try:
+                    with urllib.request.urlopen(server_delete_url, timeout=10) as response:
+                        served_blocked = b"Server site" in response.read()
+                except OSError:
+                    served_blocked = False
+            block_error = (ui_delete_blocked.get("error") or "").lower()
+            if not check("Delete asks to stop a running server first",
+                         status_block == 400 and ui_server_site.is_dir()
+                         and "delete test server" in block_error
+                         and "running" in block_error
+                         and "stays saved" in block_error
+                         and status_srv_block == 200 and block_running
+                         and served_blocked,
+                         repr(ui_delete_blocked)[:240]):
+                failures.append("delete running server block")
+            status_stop, ui_delete_stopped = ui_call(
+                "/api/recent/delete",
+                {"name": "server-delete",
+                 "stop_servers": [server_delete_file]})
+            status_srv_after, ui_srv_after = ui_call("/api/servers")
+            after_running = any(
+                item.get("file") == server_delete_file
+                and item.get("running") is True
+                for item in ui_srv_after.get("servers") or [])
+            port_closed = False
+            if server_delete_url:
+                try:
+                    with urllib.request.urlopen(server_delete_url, timeout=2) as response:
+                        response.read()
+                except OSError:
+                    port_closed = True
+            server_profile = tmp / "ui-profiles" / server_delete_file
+            if not check("Delete stops the running server and keeps its server file",
+                         status_stop == 200 and ui_delete_stopped.get("ok") is True
+                         and (ui_delete_stopped.get("stopped_servers") or [])
+                         == ["Delete test server"]
+                         and not ui_server_site.exists()
+                         and status_srv_after == 200 and not after_running
+                         and port_closed and server_delete_file
+                         and server_profile.is_file()
+                         and "Delete test server" in server_profile.read_text(
+                             encoding="utf-8"),
+                         repr(ui_delete_stopped)[:300]):
+                failures.append("delete running server stop")
+            if server_delete_file:
+                ui_call("/api/servers/delete", {"file": server_delete_file})
             status, ui_plain_login = ui_call("/api/servers/check",
                                              {"folder": str(login_plain)})
             plain_fields = dict(live_template.get("fields") or {})
@@ -5638,6 +5936,266 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
             ui_server.shutdown()
             ui_server.server_close()
             ui_app.close_viewers()
+
+        print("\nSaved site Settings")
+        link_root = tmp / "site-settings-root"
+        link_site = link_root / "shop"
+        link_site.mkdir(parents=True)
+        (link_site / "index.html").write_text("<h1>Saved home</h1>\n", encoding="utf-8")
+        (link_site / "custom.html").write_text("<h1>Configured start</h1>\n",
+                                               encoding="utf-8")
+        (link_site / ".sitegrab").write_text(json.dumps({
+            "url": "https://shop.example/", "start": "index.html", "paths": {},
+        }), encoding="utf-8")
+        link_app = webui_module.App(str(link_root))
+        link_app.servers = servers_module.ServerManager(
+            str(tmp / "site-settings-profiles"))
+        before_site = next((item for item in link_app.recent().get("sites") or []
+                            if item.get("name") == "shop"), {})
+        if not check("recent site has no server before Settings",
+                     bool(before_site) and not before_site.get("server_file"),
+                     repr(before_site)[:200]):
+            failures.append("site settings initial")
+        link_fields = {
+            "name": "Shop server", "template": "spa", "mode": "files",
+            "folder": str(link_site), "port": "0", "start": "custom.html",
+            "spa": "yes", "read_only": "no", "cookies": "", "target": "",
+            "command": "", "file": "", "site": "shop",
+        }
+        link_saved = link_app.save_server(link_fields)
+        link_file = (link_saved.get("saved") or {}).get("file") or ""
+        link_marker = json.loads((link_site / ".sitegrab").read_text("utf-8"))
+        link_after = next((item for item in link_app.recent().get("sites") or []
+                           if item.get("name") == "shop"), {})
+        link_profile = next((item for item in link_saved.get("servers") or []
+                             if item.get("file") == link_file), {})
+        if not check("Settings links a profile to its saved site",
+                     bool(link_file) and link_marker.get("server") == link_file
+                     and link_after.get("server_file") == link_file
+                     and link_after.get("server_name") == "Shop server"
+                     and link_profile.get("folder") == str(link_site)
+                     and link_profile.get("start") == "custom.html"
+                     and link_profile.get("template") == "spa",
+                     repr(link_after)[:200]):
+            failures.append("site settings link")
+        opened_urls = []
+        real_server_open = servers_module.open_url
+        servers_module.open_url = lambda url: opened_urls.append(url) or True
+        try:
+            link_open = link_app.open_target({
+                "target": "site-path", "path": str(link_site),
+                "start": str(link_site / "index.html"), "relay": False,
+            })
+            link_status = link_app.servers_status()
+            link_app.save_server(dict(link_fields, file=link_file,
+                                      name="Shop edited", template="files",
+                                      mode="files", start="index.html", spa="no"))
+            link_reopen = link_app.open_target({
+                "target": "site-path", "path": str(link_site),
+                "start": str(link_site / "index.html"), "relay": False,
+            })
+            link_status_two = link_app.servers_status()
+        finally:
+            servers_module.open_url = real_server_open
+            link_app.close_viewers()
+        running = next((item for item in link_status.get("servers") or []
+                        if item.get("file") == link_file), {})
+        reopened = next((item for item in link_status_two.get("servers") or []
+                         if item.get("file") == link_file), {})
+        if not check("Open uses the server profile linked to the saved site",
+                     link_open.get("server") == link_file
+                     and running.get("running") is True
+                     and len(opened_urls) >= 2
+                     and opened_urls[0] == link_open.get("url")
+                     and opened_urls[0].startswith("http://127.0.0.1:")
+                     and opened_urls[0].endswith("/custom.html"),
+                     repr((link_open, opened_urls))[:240]):
+            failures.append("site settings open")
+        if not check("Open restarts a running profile after Settings changes",
+                     link_reopen.get("server") == link_file
+                     and opened_urls[-1].endswith("/index.html")
+                     and reopened.get("running") is True
+                     and reopened.get("url") == opened_urls[-1],
+                     repr((link_reopen, reopened, opened_urls))[:240]):
+            failures.append("site settings running edit")
+        second_fields = dict(link_fields, name="Shop second", template="files",
+                             mode="files", start="index.html", spa="no")
+        second_saved = link_app.save_server(second_fields)
+        second_file = (second_saved.get("saved") or {}).get("file") or ""
+        switched = next((item for item in link_app.recent().get("sites") or []
+                         if item.get("name") == "shop"), {})
+        if not check("Saving Settings again selects the new configuration",
+                     bool(second_file) and second_file != link_file
+                     and switched.get("server_file") == second_file
+                     and switched.get("server_name") == "Shop second",
+                     repr(switched)[:200]):
+            failures.append("site settings switch")
+        selected = link_app.select_site_server({"site": "shop", "file": link_file})
+        selected_site = next((item for item in link_app.recent().get("sites") or []
+                              if item.get("name") == "shop"), {})
+        if not check("Settings can pick one of several profiles for a site",
+                     selected.get("site", {}).get("linked") is True
+                     and selected.get("site", {}).get("server_file") == link_file
+                     and selected_site.get("server_file") == link_file,
+                     repr(selected.get("site"))[:200]):
+            failures.append("site settings pick")
+        live_root_site = link_root / "shop-live"
+        live_root_site.mkdir()
+        (live_root_site / "index.html").write_text("<h1>Live home</h1>\n",
+                                                    encoding="utf-8")
+        (live_root_site / ".sitegrab").write_text(json.dumps({
+            "url": "https://live.example/app/", "start": "index.html", "paths": {},
+        }), encoding="utf-8")
+        live_saved = link_app.save_server({
+            "name": "Live shop", "template": "live-only", "mode": "open",
+            "folder": str(live_root_site), "port": "0", "start": "",
+            "spa": "no", "read_only": "no", "cookies": "",
+            "target": "https://live.example/app/", "command": "",
+            "file": "", "site": "shop-live",
+        })
+        live_file = (live_saved.get("saved") or {}).get("file") or ""
+        live_recent = next((item for item in link_app.recent().get("sites") or []
+                            if item.get("name") == "shop-live"), {})
+        live_urls = []
+        servers_module.open_url = lambda url: live_urls.append(url) or True
+        try:
+            live_open = link_app.open_target({
+                "target": "site-path", "path": str(live_root_site),
+                "start": "", "relay": False,
+            })
+        finally:
+            servers_module.open_url = real_server_open
+        if not check("Live site only Settings links and Open uses the live address",
+                     bool(live_file)
+                     and live_saved.get("site", {}).get("linked") is True
+                     and live_recent.get("server_file") == live_file
+                     and live_open.get("server") == live_file
+                     and live_urls == ["https://live.example/app/"],
+                     repr((live_open, live_urls, live_recent))[:240]):
+            failures.append("site settings live only")
+        conn_root = tmp / "connection-root"
+        conn_site = conn_root / "conn-shop"
+        conn_site.mkdir(parents=True)
+        (conn_site / "index.html").write_text("<h1>Conn home</h1>\n", encoding="utf-8")
+        (conn_site / ".sitegrab").write_text(json.dumps({
+            "url": "https://conn.example/", "start": "index.html", "paths": {},
+        }), encoding="utf-8")
+        conn_other = conn_root / "conn-other"
+        conn_other.mkdir()
+        (conn_other / "index.html").write_text("<h1>Other home</h1>\n", encoding="utf-8")
+        (conn_other / ".sitegrab").write_text(json.dumps({
+            "url": "https://other.example/", "start": "index.html", "paths": {},
+        }), encoding="utf-8")
+        conn_app = webui_module.App(str(conn_root))
+        conn_app.servers = servers_module.ServerManager(str(tmp / "connection-profiles"))
+        conn_saved = conn_app.save_server({
+            "name": "Conn shop", "template": "files", "mode": "files",
+            "folder": str(conn_site), "port": "0", "start": "index.html",
+            "spa": "no", "read_only": "no", "cookies": "", "target": "",
+            "command": "", "file": "", "site": "conn-shop",
+        })
+        conn_file = (conn_saved.get("saved") or {}).get("file") or ""
+        conn_default = next((item for item in conn_app.recent().get("sites") or []
+                             if item.get("name") == "conn-shop"), {})
+        conn_app.set_site_connection({"name": "conn-shop", "connection": "relay"})
+        conn_recent = {item.get("name"): item
+                       for item in conn_app.recent().get("sites") or []}
+        conn_profile_relay = next(
+            (item for item in conn_app.servers_status().get("servers") or []
+             if item.get("file") == conn_file), {})
+        conn_urls = []
+        servers_module.open_url = lambda url: conn_urls.append(url) or True
+        try:
+            conn_open = conn_app.open_target({
+                "target": "site-path", "path": str(conn_site),
+                "start": "", "relay": False,
+            })
+            conn_relay_running = (conn_app.servers.running.get(conn_file) or {}).get("relay")
+            conn_app.set_site_connection({"name": "conn-shop", "connection": "saved"})
+            conn_profile_saved = next(
+                (item for item in conn_app.servers_status().get("servers") or []
+                 if item.get("file") == conn_file), {})
+            conn_open_two = conn_app.open_target({
+                "target": "site-path", "path": str(conn_site),
+                "start": "", "relay": True,
+            })
+            conn_saved_running = (conn_app.servers.running.get(conn_file) or {}).get("relay")
+        finally:
+            servers_module.open_url = real_server_open
+            conn_app.close_viewers()
+        if not check("Saved site connection controls relay for a configured profile",
+                     bool(conn_file)
+                     and conn_default.get("connection") == "saved"
+                     and (conn_recent.get("conn-shop") or {}).get("connection") == "relay"
+                     and (conn_recent.get("conn-shop") or {}).get("relay") is True
+                     and (conn_recent.get("conn-other") or {}).get("connection") == "saved"
+                     and conn_profile_relay.get("mode") == "relay"
+                     and conn_profile_relay.get("template") == "relay"
+                     and conn_profile_saved.get("mode") == "files"
+                     and conn_profile_saved.get("template") == "files"
+                     and conn_open.get("server") == conn_file
+                     and conn_relay_running is True
+                     and conn_open_two.get("server") == conn_file
+                     and conn_saved_running is False,
+                     repr((conn_default, conn_recent, conn_profile_relay,
+                           conn_profile_saved, conn_relay_running,
+                           conn_saved_running))[:240]):
+            failures.append("site connection profile relay")
+        conn_no_url = conn_root / "conn-no-url"
+        conn_no_url.mkdir()
+        (conn_no_url / "index.html").write_text("<h1>No address</h1>\n",
+                                                encoding="utf-8")
+        no_url_conn = 0
+        try:
+            conn_app.set_site_connection({"name": "conn-no-url",
+                                          "connection": "relay"})
+        except ValueError as exc:
+            no_url_conn = 1 if "no live address" in str(exc) else 0
+        no_url_site = next((item for item in conn_app.recent().get("sites") or []
+                            if item.get("name") == "conn-no-url"), {})
+        if not check("relay on needs a saved site address",
+                     no_url_conn == 1
+                     and no_url_site.get("connection") == "saved"
+                     and not (conn_no_url / ".sitegrab").exists(),
+                     repr(no_url_site)[:240]):
+            failures.append("site connection address needed")
+        standalone_dir = tmp / "standalone-game"
+        standalone_dir.mkdir()
+        (standalone_dir / "index.html").write_text("<h1>Standalone</h1>\n",
+                                                    encoding="utf-8")
+        standalone_saved = link_app.save_server({
+            "name": "Standalone game", "template": "files", "mode": "files",
+            "folder": str(standalone_dir), "port": "0", "start": "index.html",
+            "spa": "no", "read_only": "no", "cookies": "", "target": "",
+            "command": "", "file": "",
+        })
+        link_listing = link_app.servers_status().get("servers") or []
+        link_recent_names = [item.get("name") for item in link_app.recent().get("sites") or []]
+        if not check("Standalone profiles stay accessible and separate from saved sites",
+                     any(item.get("file") == (standalone_saved.get("saved") or {}).get("file")
+                         and item.get("folder") == str(standalone_dir)
+                         for item in link_listing)
+                     and "standalone-game" not in link_recent_names
+                     and "shop" in link_recent_names
+                     and link_app.servers.profile_for_folder(
+                         str(link_site),
+                         webui_module._site_server_file(str(link_site))
+                     ).get("file") == link_file,
+                     repr(link_recent_names)[:200]):
+            failures.append("standalone profile")
+        marker_before = json.loads((link_site / ".sitegrab").read_text("utf-8")).get("server")
+        mismatch = link_app.save_server({
+            "name": "Elsewhere", "template": "files", "mode": "files",
+            "folder": str(standalone_dir), "port": "0", "start": "index.html",
+            "spa": "no", "read_only": "no", "cookies": "", "target": "",
+            "command": "", "file": "", "site": "shop",
+        })
+        marker_after = json.loads((link_site / ".sitegrab").read_text("utf-8")).get("server")
+        if not check("Settings save with another folder does not claim a link",
+                     mismatch.get("site", {}).get("linked") is False
+                     and marker_after == marker_before,
+                     repr(mismatch.get("site"))[:200]):
+            failures.append("site settings folder mismatch")
 
         print("\nChrome render default")
         captured = {}

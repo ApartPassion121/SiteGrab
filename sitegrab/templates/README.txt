@@ -22,9 +22,24 @@ cookies     A JSON cookies file, for Relay + sign-in or Save what I see now
 target      A live http(s) address, for Live relay or Live site only.
 command     The program to start, only for Game server.
 
+Saved sites
+-----------
+Each saved site has a Settings button in the app. It fills the folder and
+shows the server and connection settings for that site. If the site has no
+server yet, the folder check shows a likely setup. Press Add server to save
+it. Open then starts that server profile. If a site has no server profile,
+Open uses the simple viewer. Profiles for other folders stay in the Local
+servers panel.
+
+In Settings, Use saved files turns the relay off. Fill missing files from
+the live site turns the relay on and needs internet. SiteGrab remembers
+this choice for that site. With the relay off, saved scripts can still
+make their own network requests. SiteGrab does not block them. A mode is
+not fully offline unless network access is blocked and tested.
+
 Common choices
 --------------
-Files                  A saved site that works offline.
+Files                  A saved site served from this Mac without the relay.
 Single-page app        A page whose script changes the address.
 Game files             A browser game with WASM, models or sound.
 Media files            Video, audio or PDF, with range requests.
@@ -39,9 +54,11 @@ Custom code            Run one small Python file in a sandbox.
 
 Limits
 ------
-The check reads only local files. When a site needs a backend, it says in
-plain words: This site needs a live server, a copy will not work. Then it
-marks Live site only. A local server cannot take the place of a backend.
+The folder check is a hint. It reads only local files and cannot find
+every request that a script builds while it runs. When a site needs a
+backend, it says in plain words: This site needs a live server, a copy
+will not work. Then it marks Live site only. A local server cannot take
+the place of a backend.
 A WebSocket, a form post, a payment or a sign-in needs Live site only.
 A relay needs internet. Roblox still needs Roblox's servers. A Game server
 is only as good as the program you install.

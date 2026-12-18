@@ -19,9 +19,9 @@ import tempfile
 import threading
 import time
 import unicodedata
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
-from . import code_runner
+from . import code_runner, jsparse, paths
 from .openers import open_url
 from .serve import site_url, start_viewer, stop_viewer
 
@@ -32,6 +32,9 @@ MAX_PROFILE_BYTES = 40_000
 MAX_SCAN_BYTES = 4_000_000
 MAX_LOG_TAIL = 9000
 NEEDS_LIVE = "This site needs a live server, a copy will not work."
+CHECK_HINT = ("The folder check is a hint. It reads saved files only and cannot "
+              "find every request that a script builds while it runs.")
+MAX_LIVE_REQUESTS = 6
 
 MODES = ("files", "relay", "open", "command", "code")
 PROFILE_KEYS = ("name", "template", "mode", "folder", "port", "start",
@@ -42,7 +45,7 @@ PROFILE_KEYS = ("name", "template", "mode", "folder", "port", "start",
 TEMPLATES = (
     {
         "id": "files", "title": "Files", "mode": "files",
-        "description": "Serve a saved folder as it is, for offline reading.",
+        "description": "Serve a saved folder from this Mac.",
         "defaults": {"spa": "no", "read_only": "no"},
     },
     {
@@ -773,10 +776,25 @@ def _is_readonly_copy(folder):
     return _read_json(os.path.join(folder, ".sitegrab")).get("read_only") is True
 
 
+def _folder_in_tree(folder, root):
+    """True when folder is root or is inside root. root is a real path."""
+    text = str(folder or "").strip()
+    if not text:
+        return False
+    text = os.path.expanduser(text)
+    if not os.path.isabs(text):
+        return False
+    try:
+        return os.path.commonpath([root, os.path.realpath(text)]) == root
+    except ValueError:
+        return False
+
+
 def _scan_folder(folder):
     """Read small text files. This is a local check, not a network request."""
     parts = []
     html_parts = []
+    files = []
     total = 0
     count = 0
     for root, dirs, names in os.walk(folder):
@@ -801,11 +819,168 @@ def _scan_folder(folder):
             parts.append(lower)
             if ext in (".html", ".htm"):
                 html_parts.append(lower)
+            if ext in (".html", ".htm", ".js", ".mjs", ".cjs"):
+                rel = os.path.relpath(path, folder).replace(os.sep, "/")
+                files.append((rel, ext, text))
             total += size
             count += 1
             if total > MAX_SCAN_BYTES or count >= 500:
-                return "\n".join(parts), "\n".join(html_parts)
-    return "\n".join(parts), "\n".join(html_parts)
+                return "\n".join(parts), "\n".join(html_parts), files
+    return "\n".join(parts), "\n".join(html_parts), files
+
+
+_LIVE_CALL_RE = re.compile(
+    r"(?i)\b(?:fetch|axios(?:\.(?:get|post|put|patch|delete))?|"
+    r"\$\.(?:get|post|getJSON|ajax))\s*\(\s*(['\"`])([^'\"`\s<>]{1,300})\1")
+_LIVE_XHR_RE = re.compile(
+    r"(?i)\.open\s*\(\s*(['\"])(get|post|put|patch|delete)\1\s*,\s*"
+    r"(['\"`])([^'\"`\s<>]{1,300})\3")
+_LIVE_WS_RE = re.compile(
+    r"(?i)\bnew\s+WebSocket\s*\(\s*(['\"`])([^'\"`\s<>]{1,300})\1")
+_LIVE_EVENTS_RE = re.compile(
+    r"(?i)\bnew\s+EventSource\s*\(\s*(['\"`])([^'\"`\s<>]{1,300})\1")
+_LIVE_POST_RE = re.compile(
+    r"(?i)(?:\.open\s*\(\s*['\"]post['\"]|axios\.post\s*\(|"
+    r"fetch\s*\([^)]*method\s*:\s*['\"]post['\"]|"
+    r"method\s*:\s*['\"]post['\"])")
+_LIVE_FORM_RE = re.compile(
+    r"(?i)<form\b[^>]*method\s*=\s*['\"]?post['\"]?[^>]*>")
+_LIVE_ACTION_RE = re.compile(r"(?i)\baction\s*=\s*(['\"])([^'\"]{1,300})\1")
+_LIVE_DYNAMIC_RE = re.compile(
+    r"(?i)(?:\bfetch\s*\(|\baxios(?:\.[a-z]+)?\s*\(|\bxmlhttprequest\b|"
+    r"\$\.ajax\s*\()")
+_LIVE_SW_RE = re.compile(
+    r"(?i)serviceworker\s*\.\s*register\s*\(\s*(['\"`])([^'\"`\s<>]{1,300})\1")
+
+
+def _saved_local_file(folder, rel, target):
+    """True when a script URL points at a file that is in the saved folder."""
+    if not target:
+        return False
+    low = target.lower()
+    if low.startswith(("data:", "blob:", "javascript:", "mailto:", "tel:", "#")):
+        return False
+    candidates = []
+    if low.startswith(("http://", "https://", "//")):
+        full = "https:" + target if target.startswith("//") else target
+        candidates.append(paths.url_to_relpath(full))
+    else:
+        try:
+            base = "https://saved.invalid/" + rel
+            candidates.append(paths.url_to_relpath(urljoin(base, target)))
+        except ValueError:
+            pass
+        try:
+            candidates.append(paths.url_to_relpath(
+                "https://saved.invalid/" + target.lstrip("/")))
+        except ValueError:
+            pass
+    for candidate in candidates:
+        if not candidate or candidate.startswith("../"):
+            continue
+        if os.path.isfile(os.path.join(folder, *candidate.split("/"))):
+            return True
+    return False
+
+
+def _without_comments(ext, text):
+    """Remove comments so that examples in notes are not called requests."""
+    if ext in (".js", ".mjs", ".cjs"):
+        return jsparse.strip_comments(text)
+    cleaned = re.sub(r"(?s)<!--.*?-->", " ", text)
+
+    def clean_script(match):
+        attrs = match.group(1) or ""
+        body = match.group(2) or ""
+        if re.search(r"(?i)\bsrc\s*=", attrs):
+            return match.group(0)
+        return "<script%s>%s</script>" % (attrs, jsparse.strip_comments(body))
+
+    return re.sub(r"(?is)<script\b([^>]*)>(.*?)</script\s*>", clean_script, cleaned)
+
+
+def _live_request_hints(folder, files, live_host):
+    """Plain hints for requests that a saved page may send while it runs."""
+    hints = []
+    seen = set()
+
+    def add(text, key=""):
+        marker = key or text
+        if not text or marker in seen or len(hints) >= MAX_LIVE_REQUESTS:
+            return False
+        seen.add(marker)
+        hints.append(text)
+        return True
+
+    for rel, ext, raw_text in files:
+        text = _without_comments(ext, raw_text)
+        lower = text.lower()
+        suffix = " (%s)" % rel
+
+        def add_file(item, key=""):
+            if not key:
+                key = item[:-len(suffix)] if item.endswith(suffix) else item
+            return add(item, key)
+
+        def check_target(kind, target, skip_if_saved=True):
+            value = target.strip()
+            if not value:
+                return
+            low = value.lower()
+            if low.startswith(("data:", "blob:", "javascript:", "mailto:", "tel:", "#")):
+                return
+            if low.startswith(("http://", "https://", "//")):
+                full = "https:" + value if value.startswith("//") else value
+                try:
+                    host = (urlsplit(full).hostname or "").lower()
+                except ValueError:
+                    host = ""
+                if host in ("localhost", "127.0.0.1", "::1"):
+                    return
+                if live_host and host == live_host:
+                    add_file("%s request to the original site: %s (%s)"
+                             % (kind, value, rel))
+                else:
+                    add_file("%s request to another host: %s (%s)"
+                             % (kind, value, rel))
+            elif skip_if_saved and _saved_local_file(folder, rel, value):
+                return
+            else:
+                add_file("%s request: %s (%s)" % (kind, value, rel))
+
+        literal_call = False
+        xhr_post = False
+        for match in _LIVE_WS_RE.finditer(text):
+            add_file("WebSocket connection to %s (%s)" % (match.group(2), rel))
+        if not _LIVE_WS_RE.search(text) and "websocket" in lower:
+            add_file("WebSocket connection (%s)" % rel)
+        for match in _LIVE_EVENTS_RE.finditer(text):
+            add_file("live event stream %s (%s)" % (match.group(2), rel))
+        for match in _LIVE_CALL_RE.finditer(text):
+            literal_call = True
+            check_target("script", match.group(2))
+        for match in _LIVE_XHR_RE.finditer(text):
+            literal_call = True
+            method = match.group(2).upper()
+            if method != "GET":
+                xhr_post = True
+            check_target("XHR " + method, match.group(4), method == "GET")
+        if _LIVE_POST_RE.search(lower) and not xhr_post:
+            add_file("script POST request (%s)" % rel)
+        for match in _LIVE_FORM_RE.finditer(text):
+            action = _LIVE_ACTION_RE.search(match.group(0))
+            target = action.group(2).strip() if action else ""
+            add_file("form post to %s (%s)" % (target, rel) if target
+                     else "form post (%s)" % rel)
+        sw_match = _LIVE_SW_RE.search(text)
+        if sw_match:
+            add_file("service worker %s (%s)" % (sw_match.group(2), rel))
+        elif "serviceworker" in lower:
+            add_file("service worker (%s)" % rel)
+        if not literal_call and _LIVE_DYNAMIC_RE.search(text):
+            add_file("script request (%s; the address is built at run time)" % rel,
+                     "script request built at run time")
+    return hints
 
 
 def _first_page(folder):
@@ -874,10 +1049,12 @@ def recommend(folder, profile_dir=PROFILE_DIR, preferred=""):
     saved = bool(marker)
     readonly = marker.get("read_only") is True
     saved_url = _live_url(str(marker.get("url") or ""))
+    live_host = (urlsplit(str(marker.get("url") or "")).hostname or "").lower()
+    text, html, files = _scan_folder(folder)
+    live_requests = _live_request_hints(folder, files, live_host)
     start = str(marker.get("start") or "").replace("\\", "/").strip()
     if not start or not os.path.isfile(os.path.join(folder, *start.split("/"))):
         start = _first_page(folder)
-    text, html = _scan_folder(folder)
     has_page = bool(start)
     media_start = _first_media(folder)
     game = _has_game(folder, text)
@@ -895,7 +1072,6 @@ def recommend(folder, profile_dir=PROFILE_DIR, preferred=""):
         r"(?:\.open\s*\(\s*['\"]post['\"]|axios\.post\s*\(|"
         r"fetch\s*\([^)]*method\s*:\s*['\"]post['\"]|"
         r"method\s*:\s*['\"]post['\"])", text))
-    live_host = (urlsplit(str(marker.get("url") or "")).hostname or "").lower()
     external = []
     for match in re.findall(
             r"(?:fetch|axios(?:\.get)?|\$\.get(?:json)?|\$\.ajax|\.open)\s*\(\s*"
@@ -928,6 +1104,8 @@ def recommend(folder, profile_dir=PROFILE_DIR, preferred=""):
                        "can run %s in a sandbox." % python_start),
             "network": "The check read local files only.",
             "evidence": ["python file"],
+            "hint": CHECK_HINT,
+            "live_requests": live_requests,
         }
     if not has_page and not media_start and not game:
         return {
@@ -941,6 +1119,8 @@ def recommend(folder, profile_dir=PROFILE_DIR, preferred=""):
                       "Open the live site instead.",
             "network": "No saved start page was found.",
             "evidence": ["no start page"],
+            "hint": CHECK_HINT,
+            "live_requests": live_requests,
         }
 
     if readonly:
@@ -953,9 +1133,11 @@ def recommend(folder, profile_dir=PROFILE_DIR, preferred=""):
             "message": "",
             "read_only": True,
             "reason": "This folder is a read-only copy. Links and forms do not work. "
-                      "The Files template can serve it offline.",
+                      "The Files template can serve it from this Mac.",
             "network": "The copy is saved on this Mac.",
             "evidence": ["read-only copy"],
+            "hint": CHECK_HINT,
+            "live_requests": live_requests,
         }
 
     if websocket:
@@ -1001,7 +1183,7 @@ def recommend(folder, profile_dir=PROFILE_DIR, preferred=""):
         choice = "spa" if spa else "files"
         reason = (
             "This folder is a saved site with its start page. The Files template can serve "
-            "it offline.")
+            "it from this Mac.")
         evidence = ["saved site"]
     elif game:
         choice, reason = "game", (
@@ -1024,7 +1206,7 @@ def recommend(folder, profile_dir=PROFILE_DIR, preferred=""):
         evidence = ["form"]
     else:
         choice, reason = "files", (
-            "This folder has a start page. The Files template can serve it offline.")
+            "This folder has a start page. The Files template can serve it from this Mac.")
         evidence = ["start page"]
 
     viewer = TEMPLATE_BY_ID.get(choice, {}).get("mode") in ("files", "relay")
@@ -1045,6 +1227,8 @@ def recommend(folder, profile_dir=PROFILE_DIR, preferred=""):
                     else "No extra live files were found in the saved page." if saved
                     else "The check read local files only."),
         "evidence": evidence,
+        "hint": CHECK_HINT,
+        "live_requests": live_requests,
     }
     return result
 
@@ -1073,6 +1257,85 @@ class ServerManager:
             raise ValueError(profile.get("error") or "The server fields are not valid.")
         return save_profile(profile, self.directory)
 
+    def using_folder(self, folder):
+        """Saved servers that use this folder or a folder inside it."""
+        text = str(folder or "").strip()
+        if not text:
+            return []
+        root = os.path.realpath(os.path.expanduser(text))
+        self._prune_dead()
+        with self.lock:
+            running = dict(self.running)
+        items = []
+        seen = set()
+        for profile in self.profiles():
+            if profile.get("mode") == "open":
+                continue
+            file_name = str(profile.get("file") or "")
+            entry = running.get(file_name)
+            folders = [profile.get("folder") or ""]
+            if entry is not None:
+                folders.append(entry.get("folder") or "")
+            if not any(_folder_in_tree(item, root) for item in folders):
+                continue
+            seen.add(file_name)
+            items.append({
+                "file": file_name,
+                "name": profile.get("name") or file_name,
+                "folder": profile.get("folder") or "",
+                "mode": profile.get("mode") or "",
+                "running": bool(entry is not None
+                                and entry.get("kind") != "open"),
+            })
+        for file_name, entry in running.items():
+            if file_name in seen or not entry.get("folder"):
+                continue
+            if _folder_in_tree(entry.get("folder"), root):
+                items.append({
+                    "file": file_name,
+                    "name": entry.get("name") or file_name,
+                    "folder": entry.get("folder") or "",
+                    "mode": "",
+                    "running": True,
+                })
+        return items
+
+    def profile_for_folder(self, folder, preferred=""):
+        """The saved server for this exact folder, or None.
+
+        A saved site can name one server profile. If it has no name yet,
+        a running profile wins, then the most recently changed one.
+        """
+        text = str(folder or "").strip()
+        if not text:
+            return None
+        root = os.path.realpath(os.path.expanduser(text))
+        if not os.path.isdir(root):
+            return None
+        self._prune_dead()
+        with self.lock:
+            running = dict(self.running)
+        items = []
+        for profile in self.profiles():
+            item_folder = str(profile.get("folder") or "").strip()
+            if not item_folder or not os.path.isabs(os.path.expanduser(item_folder)):
+                continue
+            if os.path.realpath(os.path.expanduser(item_folder)) != root:
+                continue
+            items.append(profile)
+        if not items:
+            return None
+        wanted = os.path.basename(str(preferred or "").strip())
+        for profile in items:
+            if wanted and profile.get("file") == wanted:
+                return profile
+        for profile in items:
+            entry = running.get(profile.get("file"))
+            if entry is not None and entry.get("kind") != "open":
+                return profile
+        items.sort(key=lambda item: item.get("modified") or 0, reverse=True)
+        return items[0]
+
     def delete(self, file_name):
         self.stop(file_name)
         return delete_profile(file_name, self.directory)
@@ -1090,18 +1353,38 @@ class ServerManager:
             stop_running(entry)
         return dead
 
-    def start(self, file_name):
+    def start(self, file_name, relay=None):
         self._prune_dead()
         profile = self.profile(file_name)
+        effective = profile
+        wanted_relay = None
+        if profile.get("mode") in ("files", "relay"):
+            wanted_relay = (profile.get("mode") == "relay"
+                            if relay is None else bool(relay))
+            if wanted_relay != (profile.get("mode") == "relay"):
+                effective = dict(profile)
+                effective["mode"] = "relay" if wanted_relay else "files"
         with self.lock:
             current = self.running.get(file_name)
         if current is not None:
-            return self.serialize(profile, current)
-        check = self.check_profile(profile)
-        entry = start_profile(profile, self.log_dir)
+            changed = False
+            try:
+                modified = os.path.getmtime(os.path.join(self.directory, file_name))
+                changed = modified > float(current.get("started") or 0)
+            except (OSError, ValueError):
+                changed = False
+            if not changed and current.get("relay") != wanted_relay:
+                changed = True
+            if not changed:
+                return self.serialize(profile, current)
+            self.stop(file_name)
+        check = self.check_profile(effective)
+        entry = start_profile(effective, self.log_dir)
         entry["file"] = file_name
         entry["name"] = profile.get("name") or file_name
+        entry["folder"] = profile.get("folder") or ""
         entry["started"] = time.time()
+        entry["relay"] = wanted_relay
         entry["warning"] = ((check.get("message") or NEEDS_LIVE)
                             if check.get("needs_live") else "")
         if entry.get("kind") != "open":

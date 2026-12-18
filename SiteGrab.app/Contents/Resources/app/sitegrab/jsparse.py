@@ -94,6 +94,24 @@ def find_all_strings(text):
     return sorted(reader.values)
 
 
+def strip_comments(text):
+    """Return JavaScript text with comments replaced by spaces."""
+    source = text or ""
+    spans = []
+    _Reader(source, comments=spans).scan()
+    if not spans:
+        return source
+    pieces = []
+    pos = 0
+    for start, end in spans:
+        pieces.append(source[pos:start])
+        pieces.append("".join(ch if ch in "\r\n" else " "
+                              for ch in source[start:end]))
+        pos = end
+    pieces.append(source[pos:])
+    return "".join(pieces)
+
+
 def _under_asset_route(path):
     clean = path.lstrip("/").lower()
     return any(clean.startswith(prefix) for prefix in ASSET_ROUTE_PREFIXES)
@@ -180,13 +198,14 @@ def _classify(value):
 
 
 class _Reader:
-    def __init__(self, text):
+    def __init__(self, text, comments=None):
         self.text = text
         self.length = len(text)
         self.pos = 0
         self.values = set()
         self.imports = set()
         self.history = []
+        self.comments = comments
 
     def scan(self):
         self._scan_code()
@@ -202,13 +221,19 @@ class _Reader:
                 self.pos += 1
                 continue
             if ch == "/" and nxt == "/":
+                start = self.pos
                 self.pos += 2
                 while self.pos < self.length and self.text[self.pos] not in "\r\n":
                     self.pos += 1
+                if self.comments is not None:
+                    self.comments.append((start, self.pos))
                 continue
             if ch == "/" and nxt == "*":
+                start = self.pos
                 end = self.text.find("*/", self.pos + 2)
                 self.pos = self.length if end < 0 else end + 2
+                if self.comments is not None:
+                    self.comments.append((start, self.pos))
                 continue
             if ch in "\"'":
                 value, end = self._read_string(ch)

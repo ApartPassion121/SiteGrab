@@ -16,5 +16,8 @@ sitegrab = "sitegrab.cli:main"
 [tool.setuptools]
 packages = ["sitegrab"]
 
+[tool.setuptools.package-data]
+sitegrab = ["templates/*.txt"]
+
 [tool.setuptools.dynamic]
 version = {attr = "sitegrab.__version__"}

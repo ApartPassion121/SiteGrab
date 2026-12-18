@@ -98,7 +98,7 @@ def zip_site(site_dir, base):
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="sitegrab",
-        description="Save a website to disk and read it offline. Free.",
+        description="Save a website to disk and read it later. Free.",
         epilog=("Examples:\n"
                 "  sitegrab https://example.com --depth 3\n"
                 "  sitegrab serve ./saved-site"),
@@ -179,7 +179,7 @@ def build_parser():
 def build_serve_parser():
     parser = argparse.ArgumentParser(
         prog="sitegrab serve",
-        description="Serve a saved site on localhost for offline use.",
+        description="Serve a saved site on localhost from this Mac.",
     )
     parser.add_argument("path", help="saved site folder or file")
     parser.add_argument("--port", type=int, default=8080,
@@ -313,26 +313,55 @@ def main(argv=None):
         print("Done in %.1f s" % result.seconds)
     if result.already_saved:
         print("Up to date: checked %d files and none changed." % result.unchanged)
+        print("Some features may still need the original website.")
     elif result.pages:
+        print("Download complete. Some features may still need the original website.")
         print("Saved %d %s, including %d %s (%s)"
               % (result.files, "file" if result.files == 1 else "files",
                  result.pages, "page" if result.pages == 1 else "pages",
                  human_size(result.bytes)))
     else:
+        if result.files:
+            print("Download complete. Some features may still need the original website.")
         print("Saved %d %s (%s)"
               % (result.files, "file" if result.files == 1 else "files",
                  human_size(result.bytes)))
     print(skip_report(result.skip_reasons))
+    if result.skipped_messages:
+        print("Skipped files:")
+        for message in result.skipped_messages[:5]:
+            print("  " + message)
+        skipped_total = int(result.to_dict().get("skipped_total") or 0)
+        remaining = skipped_total - min(5, len(result.skipped_messages))
+        if remaining > 0:
+            print("  ... and %d more." % remaining)
     print("Folder: %s" % result.site_dir)
     if result.start_file:
         print("Start:  %s" % result.start_file)
     if result.errors:
         print("%d %s failed." % (result.errors, "link" if result.errors == 1 else "links"))
-        if not args.quiet:
-            for message in result.error_messages[:3]:
-                print("  " + message)
+        for message in result.error_messages[:5]:
+            print("  " + message)
+        remaining = result.errors - min(5, len(result.error_messages))
+        if remaining > 0:
+            print("  ... and %d more. See the log." % remaining)
     if result.missing:
         print(missing_message(result.missing))
+    if result.files or result.already_saved:
+        check = result.live_check or {}
+        reason = str(check.get("reason") or "").strip()
+        if reason:
+            print("Folder check: " + reason)
+        live = list(check.get("live_requests") or [])
+        if live:
+            print("Possible live requests found by the folder check:")
+            for item in live[:5]:
+                print("  " + item)
+            if len(live) > 5:
+                print("  ... and %d more." % (len(live) - 5))
+        else:
+            print("The folder check found no live requests in the saved files.")
+        print(check.get("hint") or "The folder check is a hint.")
 
     if args.zip and (result.files or result.already_saved):
         base = os.path.join(os.path.dirname(result.site_dir), result.site_key)
