@@ -72,10 +72,13 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
                                    action: Selector) -> NSButton {
         let button = NSButton(title: title, target: self, action: action)
         button.bezelStyle = .texturedRounded
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)
+        let configuration = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
+            .withSymbolConfiguration(configuration)
         button.imagePosition = .imageLeading
         button.imageHugsTitle = true
-        button.font = NSFont.systemFont(ofSize: 13)
+        button.imageScaling = .scaleProportionallyDown
+        button.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         button.toolTip = tooltip
         button.setAccessibilityLabel(tooltip)
         return button

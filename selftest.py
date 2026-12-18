@@ -5021,6 +5021,19 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                      and "outline:2px solid var(--accent);outline-offset:1px" in ui_page
                      and "::placeholder{color:var(--muted);opacity:1}" in ui_page):
             failures.append("page keyboard focus styles")
+        form_tags = re.findall(r"<(?:input|select|textarea)\b[^>]*>", ui_page)
+        unnamed_controls = [tag[:100] for tag in form_tags
+                            if not re.search(r'\bname="[^"]+"', tag)]
+        log_access = (
+            'id="log" class="log" tabindex="0" role="region" aria-label="Download log"' in ui_page
+            and 'tabindex="0" role="region" aria-label="AI fill preview"' in ui_page
+            and 'pre.tabIndex = 0;' in ui_page
+            and 'pre.setAttribute("role", "region");' in ui_page
+            and 'pre.setAttribute("aria-label", "Server log for " + itemLabel);' in ui_page)
+        if not check("page form controls have names and logs are keyboard focusable",
+                     not unnamed_controls and log_access,
+                     repr(unnamed_controls)[:240]):
+            failures.append("page form names and logs")
         if not check("Saved sites shows a retry message on load failure",
                      'id="recent-error"' in ui_page
                      and 'role="alert"' in ui_page
@@ -5046,19 +5059,75 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                         + 0.0722 * linear[2])
             light, dark = luminance(first), luminance(second)
             return (max(light, dark) + 0.05) / (min(light, dark) + 0.05)
+        def css_tokens(after):
+            start = ui_page.find(after)
+            if start < 0:
+                return {}
+            start += len(after)
+            end = ui_page.find("}", start)
+            if end < 0:
+                return {}
+            return {name: value.strip() for name, value in
+                    re.findall(r"--([a-z0-9-]+):([^;]+)", ui_page[start:end])}
+        base_tokens = css_tokens(":root{")
+        light_tokens = css_tokens('html[data-theme="light"]{')
+        dark_tokens = css_tokens('html[data-theme="dark"]{')
+        media_dark_tokens = css_tokens("@media (prefers-color-scheme:dark){:root{")
+        palette_keys = (
+            "bg", "card", "surface-2", "field-bg", "text", "muted",
+            "line", "field-line", "hover", "wash", "accent", "accent-soft",
+            "primary-bg", "primary-hover", "on-accent", "ok", "err", "warn",
+            "shadow")
+        palette_ok = (bool(base_tokens) and bool(light_tokens)
+                      and bool(dark_tokens) and bool(media_dark_tokens)
+                      and all(light_tokens.get(key) == base_tokens.get(key)
+                              for key in palette_keys)
+                      and all(dark_tokens.get(key) == media_dark_tokens.get(key)
+                              for key in palette_keys))
+        contrast_pairs = [
+            ("light primary", light_tokens.get("on-accent"),
+             light_tokens.get("primary-bg"), 4.5),
+            ("light primary hover", light_tokens.get("on-accent"),
+             light_tokens.get("primary-hover"), 4.5),
+            ("light text", light_tokens.get("text"),
+             light_tokens.get("card"), 4.5),
+            ("light muted", light_tokens.get("muted"),
+             light_tokens.get("card"), 4.5),
+            ("light success", light_tokens.get("ok"),
+             light_tokens.get("card"), 4.5),
+            ("light error", light_tokens.get("err"),
+             light_tokens.get("card"), 4.5),
+            ("light field line", light_tokens.get("field-line"),
+             light_tokens.get("field-bg"), 3.0),
+            ("dark primary", dark_tokens.get("on-accent"),
+             dark_tokens.get("primary-bg"), 4.5),
+            ("dark primary hover", dark_tokens.get("on-accent"),
+             dark_tokens.get("primary-hover"), 4.5),
+            ("dark text", dark_tokens.get("text"),
+             dark_tokens.get("card"), 4.5),
+            ("dark muted", dark_tokens.get("muted"),
+             dark_tokens.get("card"), 4.5),
+            ("dark success", dark_tokens.get("ok"),
+             dark_tokens.get("card"), 4.5),
+            ("dark error", dark_tokens.get("err"),
+             dark_tokens.get("card"), 4.5),
+            ("dark field line", dark_tokens.get("field-line"),
+             dark_tokens.get("field-bg"), 3.0),
+            ("logo light", "#ffffff", "#2d7a60", 4.5),
+            ("logo dark", "#ffffff", "#174736", 4.5),
+        ]
+        bad_contrast = [
+            name for name, fg, bg, minimum in contrast_pairs
+            if not fg or not bg or contrast_ratio(fg, bg) < minimum]
         if not check("page contrast cases pass manual check",
-                     "--accent:#0066cc;--primary-bg:#0066cc;--primary-hover:#005bb8" in ui_page
-                     and "--accent:#0a84ff;--primary-bg:#0066cc;--primary-hover:#005bb8" in ui_page
-                     and "--ok:#1a7f37" in ui_page
-                     and "linear-gradient(160deg,#0066cc,#004a99)" in ui_page
-                     and ".primary{background:var(--primary-bg);color:#fff;font-weight:600}" in ui_page
+                     palette_ok
+                     and light_tokens.get("ok") == "#1e6a45"
+                     and "linear-gradient(160deg,#2d7a60,#174736)" in ui_page
+                     and ".primary{background:var(--primary-bg);color:var(--on-accent);font-weight:600}" in ui_page
                      and ".primary:hover{background:var(--primary-hover)}" in ui_page
                      and "}.primary{" not in ui_page
-                     and contrast_ratio("#ffffff", "#0066cc") >= 4.5
-                     and contrast_ratio("#ffffff", "#004a99") >= 4.5
-                     and contrast_ratio("#ffffff", "#005bb8") >= 4.5
-                     and contrast_ratio("#1a7f37", "#ffffff") >= 4.5
-                     and contrast_ratio("#1a7f37", "#f5f5f7") >= 4.5):
+                     and not bad_contrast,
+                     repr((palette_ok, bad_contrast))[:280]):
             failures.append("page contrast cases")
         advanced_at = ui_page.find('id="server-advanced"')
         advanced_end = (ui_page.find("</details>", advanced_at)
@@ -5219,13 +5288,13 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
             failures.append("page check flow")
         if not check("page has one Chrome render tick, on by default",
                      ui_page.count('id="render"') == 1
-                     and '<input id="render" type="checkbox" checked>' in ui_page
+                     and '<input id="render" name="render" type="checkbox" checked>' in ui_page
                      and 'render_js: $("render").checked' in ui_page):
             failures.append("render tick")
         readme_text = (ROOT / "README.md").read_text("utf-8")
         if not check("page and README have the Chrome scroll option",
                      ui_page.count('id="render-scroll"') == 1
-                     and '<input id="render-scroll" type="checkbox">' in ui_page
+                     and '<input id="render-scroll" name="render-scroll" type="checkbox">' in ui_page
                      and 'render_scroll: $("render-scroll").checked' in ui_page
                      and "Scroll each page in Chrome" in ui_page
                      and "Scroll each page in Chrome" in readme_text

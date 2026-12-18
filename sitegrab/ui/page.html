@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f1f0ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111815" media="(prefers-color-scheme: dark)">
 <title>{{app}} - save a website to read later</title>
 <style>
 {{style}}
@@ -29,14 +32,14 @@
 
   <main id="main" tabindex="-1">
   <section id="view-home" class="view active" aria-labelledby="home-title">
-    <form id="form" class="card home-card">
+    <form id="form" class="card home-card" autocomplete="off">
       <div class="hero-head">
         <h2 id="home-title">Save a website</h2>
         <p class="hint">Enter an address, then press Find pages. You choose the pages before SiteGrab downloads anything.</p>
       </div>
       <label for="url">Website address</label>
       <div class="url-row">
-        <input id="url" type="text" placeholder="Enter website address" autocomplete="off" spellcheck="false">
+        <input id="url" name="url" type="text" placeholder="Enter website address" autocomplete="url" inputmode="url" spellcheck="false">
         <button id="go" class="primary" type="submit">Find pages</button>
         <button id="queue-add" class="ghost quiet" type="button">Add to queue</button>
       </div>
@@ -52,18 +55,18 @@
           <h3>Pages</h3>
           <div class="grid">
             <label>Page depth <span class="hint inline">links to follow</span>
-              <input id="depth" type="number" min="0" max="30" value="5">
+              <input id="depth" name="depth" type="number" min="0" max="30" value="5" autocomplete="off" inputmode="numeric">
             </label>
             <label>Maximum pages
-              <input id="pages" type="number" min="1" max="200000" value="500">
+              <input id="pages" name="pages" type="number" min="1" max="200000" value="500" autocomplete="off" inputmode="numeric">
             </label>
-            <label class="check wide"><input id="sitemap" type="checkbox" checked> Read sitemaps for more pages (depth 1 and up)</label>
-            <label class="check wide"><input id="ignore-robots" type="checkbox"> Ignore robots.txt (only with permission)</label>
+            <label class="check wide"><input id="sitemap" name="sitemap" type="checkbox" checked> Read sitemaps for more pages (depth 1 and up)</label>
+            <label class="check wide"><input id="ignore-robots" name="ignore-robots" type="checkbox"> Ignore robots.txt (only with permission)</label>
             <label class="wide">Only follow links that match
-              <textarea id="include" rows="2" placeholder="/docs/&#10;/blog/"></textarea>
+              <textarea id="include" name="include" rows="2" placeholder="/docs/&#10;/blog/" autocomplete="off" spellcheck="false"></textarea>
             </label>
             <label class="wide">Skip links that match
-              <textarea id="exclude" rows="2" placeholder="/tag/&#10;/print/"></textarea>
+              <textarea id="exclude" name="exclude" rows="2" placeholder="/tag/&#10;/print/" autocomplete="off" spellcheck="false"></textarea>
             </label>
             <p class="hint wide">Page filters are regular expressions. Leave them empty to take every page on the site.</p>
           </div>
@@ -71,26 +74,26 @@
         <div class="option-group">
           <h3>Content</h3>
           <div class="grid">
-            <label class="check wide"><input id="render" type="checkbox" checked> Render pages in Chrome (runs page scripts and saves the text they make)</label>
-            <label class="check wide"><input id="render-scroll" type="checkbox"> Scroll each page in Chrome to load pictures and text that appear on scroll (slower)</label>
-            <label class="check wide"><input id="external" type="checkbox"> Also download files from other sites</label>
-            <label class="check wide"><input id="overwrite" type="checkbox"> Replace files that are already saved</label>
+            <label class="check wide"><input id="render" name="render" type="checkbox" checked> Render pages in Chrome (runs page scripts and saves the text they make)</label>
+            <label class="check wide"><input id="render-scroll" name="render-scroll" type="checkbox"> Scroll each page in Chrome to load pictures and text that appear on scroll (slower)</label>
+            <label class="check wide"><input id="external" name="external" type="checkbox"> Also download files from other sites</label>
+            <label class="check wide"><input id="overwrite" name="overwrite" type="checkbox"> Replace files that are already saved</label>
           </div>
         </div>
         <div class="option-group">
           <h3>Advanced</h3>
           <div class="grid">
             <label>Parallel downloads <span class="hint inline">request speed</span>
-              <input id="threads" type="number" min="1" max="8" value="8">
+              <input id="threads" name="threads" type="number" min="1" max="8" value="8" autocomplete="off" inputmode="numeric">
             </label>
             <label>Pause between requests <span class="hint inline">seconds</span>
-              <input id="wait" type="number" min="0" max="30" step="0.25" value="0">
+              <input id="wait" name="wait" type="number" min="0" max="30" step="0.25" value="0" autocomplete="off" inputmode="decimal">
             </label>
             <label class="wide">Sign-in cookies file <span class="hint inline">JSON, used with Chrome render</span>
-              <input id="cookies" type="text" placeholder="/Users/you/cookies.json" spellcheck="false">
+              <input id="cookies" name="cookies" type="text" placeholder="/Users/you/cookies.json" autocomplete="off" spellcheck="false">
             </label>
             <label class="wide">User-Agent <span class="hint inline">optional; empty = Chrome on macOS</span>
-              <input id="user-agent" type="text" placeholder="Default: Chrome on macOS" spellcheck="false">
+              <input id="user-agent" name="user-agent" type="text" placeholder="Default: Chrome on macOS" autocomplete="off" spellcheck="false">
             </label>
           </div>
         </div>
@@ -138,7 +141,7 @@
       </div>
       <details id="log-details" class="log-details">
         <summary>Details</summary>
-        <pre id="log" class="log" aria-live="polite"></pre>
+        <pre id="log" class="log" tabindex="0" role="region" aria-label="Download log" aria-live="polite"></pre>
       </details>
     </section>
 
@@ -153,12 +156,12 @@
       <div class="picker-toolbar">
         <label class="picker-search" for="picker-search">
           <span class="sr-only">Search pages</span>
-          <input id="picker-search" type="search" placeholder="Search pages..." autocomplete="off" spellcheck="false">
+          <input id="picker-search" name="page-search" type="search" placeholder="Search pages..." autocomplete="off" spellcheck="false">
         </label>
         <span id="picker-selected" class="picker-selected" aria-live="polite"></span>
       </div>
       <div class="picker-controls">
-        <label class="check picker-all"><input id="picker-all" type="checkbox" checked> All pages</label>
+        <label class="check picker-all"><input id="picker-all" name="picker-all" type="checkbox" checked> All pages</label>
         <button id="picker-none" class="ghost small-btn" type="button">Clear selection</button>
       </div>
       <p id="picker-estimate" class="picker-estimate" aria-live="polite"></p>
@@ -195,11 +198,11 @@
       <div class="library-toolbar">
         <label class="library-search" for="library-search">
           <span class="hint inline">Search saved sites</span>
-          <input id="library-search" type="search" placeholder="Search saved sites" autocomplete="off" spellcheck="false">
+          <input id="library-search" name="site-search" type="search" placeholder="Search saved sites" autocomplete="off" spellcheck="false">
         </label>
         <label class="library-sort" for="library-sort">
           <span class="hint inline">Sort by</span>
-          <select id="library-sort">
+          <select id="library-sort" name="sort">
             <option value="modified">Last updated</option>
             <option value="name">Name</option>
             <option value="size">Size</option>
@@ -243,7 +246,7 @@
           <div class="grid">
             <label class="wide">Start page
               <span class="field-row">
-                <select id="site-start-choice"></select>
+                <select id="site-start-choice" name="start"></select>
                 <button id="site-start-save" class="ghost" type="button">Save start page</button>
               </span>
             </label>
@@ -280,15 +283,15 @@
           <p class="hint"><strong>Used for the next update.</strong> Press Update on this site in Saved sites to apply these settings. Leave Selected pages empty to check every page again.</p>
           <div class="grid">
             <label>Page depth <span class="hint inline">links to follow</span>
-              <input id="site-update-depth" type="number" min="0" max="30" value="5">
+              <input id="site-update-depth" name="update-depth" type="number" min="0" max="30" value="5" autocomplete="off" inputmode="numeric">
             </label>
             <label>Maximum pages
-              <input id="site-update-pages" type="number" min="1" max="200000" value="500">
+              <input id="site-update-pages" name="update-pages" type="number" min="1" max="200000" value="500" autocomplete="off" inputmode="numeric">
             </label>
-            <label class="check wide"><input id="site-update-render" type="checkbox" checked> Render pages in Chrome</label>
-            <label class="check wide"><input id="site-update-render-scroll" type="checkbox"> Scroll each page in Chrome</label>
+            <label class="check wide"><input id="site-update-render" name="update-render" type="checkbox" checked> Render pages in Chrome</label>
+            <label class="check wide"><input id="site-update-render-scroll" name="update-render-scroll" type="checkbox"> Scroll each page in Chrome</label>
             <label class="wide">Selected pages <span class="hint inline">one address per line; empty means all pages</span>
-              <textarea id="site-update-selected" rows="3" placeholder="https://example.com/about/"></textarea>
+              <textarea id="site-update-selected" name="update-selected" rows="3" placeholder="https://example.com/about/" autocomplete="off" spellcheck="false"></textarea>
             </label>
           </div>
           <div class="row" style="margin-top:12px">
@@ -304,15 +307,15 @@
           <p id="site-server-config" class="hint"></p>
           <div class="grid">
             <label id="server-site-choice-row" class="wide hidden">Configuration for this site
-              <select id="server-site-choice"></select>
+              <select id="server-site-choice" name="server-site"></select>
             </label>
             <label>Name
-              <input id="server-name" type="text" maxlength="80" placeholder="My local site">
+              <input id="server-name" name="server-name" type="text" maxlength="80" placeholder="My local site" autocomplete="off">
             </label>
             <div id="server-folder-row" class="wide">
               <label id="server-folder-label">Folder
                 <span class="field-row">
-                  <input id="server-folder" type="text" placeholder="/Users/you/Sites/example" spellcheck="false">
+                  <input id="server-folder" name="server-folder" type="text" placeholder="/Users/you/Sites/example" autocomplete="off" spellcheck="false">
                   <button id="server-pick" class="ghost" type="button">Choose…</button>
                 </span>
               </label>
@@ -322,29 +325,29 @@
             <summary>Server template, port and custom code</summary>
             <div class="grid">
               <label class="wide">Template
-                <select id="server-template"></select>
+                <select id="server-template" name="server-template"></select>
               </label>
               <p id="server-template-desc" class="hint wide"></p>
               <label id="server-start-row" class="wide">Start file
                 <span class="field-row">
-                  <input id="server-start" type="text" placeholder="index.html" spellcheck="false">
+                  <input id="server-start" name="server-start" type="text" placeholder="index.html" autocomplete="off" spellcheck="false">
                   <button id="server-starter" class="ghost hidden" type="button">Write starter server.py</button>
                 </span>
               </label>
               <label id="server-port-row">Port
-                <input id="server-port" type="number" min="0" max="65535" value="0">
+                <input id="server-port" name="server-port" type="number" min="0" max="65535" value="0" autocomplete="off" inputmode="numeric">
               </label>
               <label id="server-target-row">Live address
-                <input id="server-target" type="text" placeholder="https://example.com" spellcheck="false">
+                <input id="server-target" name="server-target" type="text" placeholder="https://example.com" autocomplete="off" inputmode="url" spellcheck="false">
               </label>
               <label id="server-cookies-row" class="wide">Cookies file
-                <input id="server-cookies" type="text" placeholder="/Users/you/cookies.json" spellcheck="false">
+                <input id="server-cookies" name="server-cookies" type="text" placeholder="/Users/you/cookies.json" autocomplete="off" spellcheck="false">
               </label>
               <label id="server-command-row" class="wide">Command
-                <input id="server-command" type="text" placeholder="./start-server.sh {port}" spellcheck="false">
+                <input id="server-command" name="server-command" type="text" placeholder="./start-server.sh {port}" autocomplete="off" spellcheck="false">
               </label>
-              <label id="server-spa-row" class="check"><input id="server-spa" type="checkbox"> Clean URLs go back to the start file</label>
-              <label id="server-readonly-row" class="check"><input id="server-readonly" type="checkbox"> Read-only forms (a submit is not sent)</label>
+              <label id="server-spa-row" class="check"><input id="server-spa" name="server-spa" type="checkbox"> Clean URLs go back to the start file</label>
+              <label id="server-readonly-row" class="check"><input id="server-readonly" name="server-readonly" type="checkbox"> Read-only forms (a submit is not sent)</label>
               <p id="server-code-note" class="hint wide hidden">Custom code runs one Python file in a sandbox on a local port. {{code_note}}</p>
             </div>
           </details>
@@ -363,8 +366,8 @@
             </div>
           </div>
           <p id="server-message" class="hint" role="status" aria-live="polite"></p>
-          <input id="server-file" type="hidden">
-          <input id="server-mode" type="hidden">
+          <input id="server-file" name="server-file" type="hidden">
+          <input id="server-mode" name="server-mode" type="hidden">
           <details id="site-server-logs" class="server-logs">
             <summary>Local servers, saved configurations and logs</summary>
             <div class="row" style="margin-top:8px;align-items:center">
@@ -377,21 +380,21 @@
             <summary>AI fill (optional)</summary>
             <p class="hint">Off by default. AI only fills the fields of the template you selected. It cannot change the type, add a command, or skip a check.</p>
             <div class="grid">
-              <label class="check wide"><input id="ai-enabled" type="checkbox"> Use AI to fill this form</label>
+              <label class="check wide"><input id="ai-enabled" name="ai-enabled" type="checkbox"> Use AI to fill this form</label>
               <label>AI service
-                <select id="ai-provider">
+                <select id="ai-provider" name="ai-provider">
                   <option value="local">On this Mac (Ollama)</option>
                   <option value="cloud">Cloud (OpenAI-compatible)</option>
                 </select>
               </label>
               <label>Address
-                <input id="ai-base" type="text" placeholder="http://127.0.0.1:11434/v1" spellcheck="false">
+                <input id="ai-base" name="ai-base" type="text" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" inputmode="url" spellcheck="false">
               </label>
               <label>Model
-                <input id="ai-model" type="text" placeholder="llama3.1" spellcheck="false">
+                <input id="ai-model" name="ai-model" type="text" placeholder="llama3.1" autocomplete="off" spellcheck="false">
               </label>
               <label>Key (cloud)
-                <input id="ai-key" type="password" autocomplete="new-password" placeholder="Saved in the Keychain">
+                <input id="ai-key" name="ai-key" type="password" autocomplete="new-password" placeholder="Saved in the Keychain">
               </label>
             </div>
             <div class="row" style="margin-top:10px">
@@ -400,13 +403,13 @@
             </div>
             <p id="ai-state" class="hint"></p>
             <label class="wide" style="margin-top:12px">What should AI fill?
-              <textarea id="ai-prompt" rows="2" placeholder="For example: This is my game folder. Use index.html and any free port."></textarea>
+              <textarea id="ai-prompt" name="ai-prompt" rows="2" placeholder="For example: This is my game folder. Use index.html and any free port." autocomplete="off" spellcheck="false"></textarea>
             </label>
             <div class="row" style="margin-top:10px">
               <button id="ai-fill" class="ghost" type="button">Fill fields with AI</button>
               <button id="ai-apply" class="primary" type="button" disabled>Apply</button>
             </div>
-            <pre id="ai-preview" class="log hidden" style="height:auto;max-height:220px"></pre>
+            <pre id="ai-preview" class="log hidden" style="height:auto;max-height:220px" tabindex="0" role="region" aria-label="AI fill preview"></pre>
             <p class="hint">The folder path and your note go to the AI service. The key is not sent anywhere except the AI address you set. AI is not needed; the form works alone.</p>
           </details>
         </section>
@@ -430,38 +433,38 @@
         <p id="settings-folder-message" class="hint" role="status"></p>
         <div class="grid">
           <label>Page depth
-            <input id="settings-depth" type="number" min="0" max="30" value="5">
+            <input id="settings-depth" name="settings-depth" type="number" min="0" max="30" value="5" autocomplete="off" inputmode="numeric">
           </label>
           <label>Maximum pages
-            <input id="settings-pages" type="number" min="1" max="200000" value="500">
+            <input id="settings-pages" name="settings-pages" type="number" min="1" max="200000" value="500" autocomplete="off" inputmode="numeric">
           </label>
-          <label class="check wide"><input id="settings-render" type="checkbox" checked> Render pages in Chrome by default</label>
-          <label class="check wide"><input id="settings-render-scroll" type="checkbox"> Scroll each page in Chrome by default</label>
-          <label class="check wide"><input id="settings-external" type="checkbox"> Also download files from other sites by default</label>
+          <label class="check wide"><input id="settings-render" name="settings-render" type="checkbox" checked> Render pages in Chrome by default</label>
+          <label class="check wide"><input id="settings-render-scroll" name="settings-render-scroll" type="checkbox"> Scroll each page in Chrome by default</label>
+          <label class="check wide"><input id="settings-external" name="settings-external" type="checkbox"> Also download files from other sites by default</label>
         </div>
         <details id="settings-more-options" class="more-options">
           <summary>More default download options</summary>
           <div class="grid">
             <label>Parallel downloads <span class="hint inline">request speed</span>
-              <input id="settings-threads" type="number" min="1" max="8" value="8">
+              <input id="settings-threads" name="settings-threads" type="number" min="1" max="8" value="8" autocomplete="off" inputmode="numeric">
             </label>
             <label>Pause between requests <span class="hint inline">seconds</span>
-              <input id="settings-wait" type="number" min="0" max="30" step="0.25" value="0">
+              <input id="settings-wait" name="settings-wait" type="number" min="0" max="30" step="0.25" value="0" autocomplete="off" inputmode="decimal">
             </label>
-            <label class="check wide"><input id="settings-overwrite" type="checkbox"> Replace files that are already saved</label>
-            <label class="check wide"><input id="settings-sitemap" type="checkbox" checked> Read sitemaps for more pages</label>
-            <label class="check wide"><input id="settings-ignore-robots" type="checkbox"> Ignore robots.txt (only with permission)</label>
+            <label class="check wide"><input id="settings-overwrite" name="settings-overwrite" type="checkbox"> Replace files that are already saved</label>
+            <label class="check wide"><input id="settings-sitemap" name="settings-sitemap" type="checkbox" checked> Read sitemaps for more pages</label>
+            <label class="check wide"><input id="settings-ignore-robots" name="settings-ignore-robots" type="checkbox"> Ignore robots.txt (only with permission)</label>
             <label class="wide">Sign-in cookies file <span class="hint inline">optional, used with Chrome render</span>
-              <input id="settings-cookies" type="text" placeholder="/Users/you/cookies.json" spellcheck="false">
+              <input id="settings-cookies" name="settings-cookies" type="text" placeholder="/Users/you/cookies.json" autocomplete="off" spellcheck="false">
             </label>
             <label class="wide">User-Agent <span class="hint inline">optional; empty = Chrome on macOS</span>
-              <input id="settings-user-agent" type="text" placeholder="Default: Chrome on macOS" spellcheck="false">
+              <input id="settings-user-agent" name="settings-user-agent" type="text" placeholder="Default: Chrome on macOS" autocomplete="off" spellcheck="false">
             </label>
             <label class="wide">Only follow links that match
-              <textarea id="settings-include" rows="2" placeholder="/docs/&#10;/blog/"></textarea>
+              <textarea id="settings-include" name="settings-include" rows="2" placeholder="/docs/&#10;/blog/" autocomplete="off" spellcheck="false"></textarea>
             </label>
             <label class="wide">Skip links that match
-              <textarea id="settings-exclude" rows="2" placeholder="/tag/&#10;/print/"></textarea>
+              <textarea id="settings-exclude" name="settings-exclude" rows="2" placeholder="/tag/&#10;/print/" autocomplete="off" spellcheck="false"></textarea>
             </label>
             <p class="hint wide">Page filters are regular expressions. Leave them empty to take every page on the site.</p>
           </div>
@@ -472,14 +475,14 @@
         <h3 id="settings-look-title">Appearance and text size</h3>
         <div class="grid">
           <label>Appearance
-            <select id="settings-theme">
+            <select id="settings-theme" name="theme">
               <option value="system">Use system setting</option>
               <option value="light">Light</option>
               <option value="dark">Dark</option>
             </select>
           </label>
           <label>Text size
-            <select id="settings-text-size">
+            <select id="settings-text-size" name="text-size">
               <option value="small">Small</option>
               <option value="medium">Medium</option>
               <option value="large">Large</option>
@@ -492,13 +495,13 @@
         <h3 id="settings-browser-title">Browser and Chrome location</h3>
         <div class="grid">
           <label>Default browser
-            <select id="settings-browser">
+            <select id="settings-browser" name="browser">
               <option value="system">System default browser</option>
               <option value="chrome">Google Chrome</option>
             </select>
           </label>
           <label>Chrome location
-            <input id="settings-chrome" type="text" placeholder="Find Chrome automatically" spellcheck="false">
+            <input id="settings-chrome" name="settings-chrome" type="text" placeholder="Find Chrome automatically" autocomplete="off" spellcheck="false">
           </label>
         </div>
         <p class="hint">Default browser is used by Open. Chrome location is used when pages render in Chrome. Leave Chrome location empty to find Chrome automatically.</p>

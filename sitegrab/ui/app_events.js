@@ -5,6 +5,12 @@ function applyAppearance(appearance) {
   const theme = look.theme === "light" || look.theme === "dark" ? look.theme : "system";
   if (theme === "system") document.documentElement.removeAttribute("data-theme");
   else document.documentElement.setAttribute("data-theme", theme);
+  const systemDark = typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = theme === "dark" || (theme === "system" && systemDark);
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+    meta.setAttribute("content", dark ? "#111815" : "#f1f0ea");
+  });
   const size = look.text_size === "small" || look.text_size === "large"
     ? look.text_size : "medium";
   document.documentElement.setAttribute("data-text-size", size);

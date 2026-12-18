@@ -456,6 +456,9 @@ function renderServerList(items) {
       logLabel.textContent = "Log";
       const pre = document.createElement("pre");
       pre.className = "server-log";
+      pre.tabIndex = 0;
+      pre.setAttribute("role", "region");
+      pre.setAttribute("aria-label", "Server log for " + itemLabel);
       pre.textContent = item.log;
       logBox.append(summary, logLabel, pre);
       main.appendChild(logBox);
