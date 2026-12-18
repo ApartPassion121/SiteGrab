@@ -453,6 +453,29 @@ def _check_save_site_resolution(tmp, results):
                   after["marker"]))[:320])
 
 
+def _check_saved_site_folder(tmp, results):
+    base = tmp / "saved-site-folder-check"
+    site = _make_saved_site(
+        base, "site", "https://folder.example/",
+        (("index.html", "Home"),))
+    missing = base / "missing"
+    plain = base / "plain"
+    plain.mkdir()
+    (plain / "note.txt").write_text("Plain\n", encoding="utf-8")
+    link = base / "site-link"
+    link.symlink_to(site)
+    results.match(
+        "Saved site folder checks handle whitespace and symlinks",
+        (site_profiles_module.saved_site_folder(site),
+         site_profiles_module.saved_site_folder("  %s  " % site),
+         site_profiles_module.saved_site_folder(link),
+         site_profiles_module.saved_site_folder(missing),
+         site_profiles_module.saved_site_folder(plain),
+         site_profiles_module.saved_site_folder("")),
+        (str(site), str(site), str(link), "", "", ""),
+        "saved site folder validation")
+
+
 def _check_download_marker_settings(tmp, results):
     base = tmp / "download-marker-settings"
     site = _make_saved_site(
@@ -483,6 +506,7 @@ def run(tmp, check):
                      _check_selection_choice, _check_selected_start,
                      _check_stale_selection, _check_standalone_policy,
                      _check_site_state_lock, _check_concurrent_marker_updates,
-                     _check_save_site_resolution, _check_download_marker_settings):
+                     _check_save_site_resolution, _check_saved_site_folder,
+                     _check_download_marker_settings):
         scenario(tmp, results)
     return results.failures
