@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{app}} - save a website to read later</title>
+<style>
+{{style}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="head">
+    <a class="skip-link" href="#main">Skip to main content</a>
+    <div class="brand">
+      <div class="logo" aria-hidden="true">↓</div>
+      <div>
+        <h1>{{app}}</h1>
+        <p class="tagline">Save a whole website and read it later. Free.</p>
+      </div>
+    </div>
+    <nav class="main-nav" aria-label="Main">
+      <button id="nav-home" class="nav-btn active" type="button" aria-current="page">Save a website</button>
+      <button id="nav-library" class="nav-btn" type="button">Saved sites <span id="nav-library-count" class="badge hidden"></span></button>
+      <button id="nav-settings" class="nav-btn" type="button">Settings</button>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+  <section id="view-home" class="view active" aria-labelledby="home-title">
+    <form id="form" class="card home-card">
+      <div class="hero-head">
+        <h2 id="home-title">Save a website</h2>
+        <p class="hint">Enter an address, then press Find pages. You choose the pages before SiteGrab downloads anything.</p>
+      </div>
+      <label for="url">Website address</label>
+      <div class="url-row">
+        <input id="url" type="text" placeholder="Enter website address" autocomplete="off" spellcheck="false">
+        <button id="go" class="primary" type="submit">Find pages</button>
+        <button id="queue-add" class="ghost quiet" type="button">Add to queue</button>
+      </div>
+      <p class="hint">Find pages tells SiteGrab what to look at next. It finds links on the site and shows a list for you to check. No files are saved until you press Download.</p>
+      <div class="folder-row">
+        <span>Save to:</span>
+        <code id="out">{{out}}</code>
+        <button type="button" id="pick" class="ghost small-btn">Change</button>
+      </div>
+      <details id="download-options" class="more-options">
+        <summary>More download options</summary>
+        <div class="option-group">
+          <h3>Pages</h3>
+          <div class="grid">
+            <label>Page depth <span class="hint inline">links to follow</span>
+              <input id="depth" type="number" min="0" max="30" value="5">
+            </label>
+            <label>Maximum pages
+              <input id="pages" type="number" min="1" max="200000" value="500">
+            </label>
+            <label class="check wide"><input id="sitemap" type="checkbox" checked> Read sitemaps for more pages (depth 1 and up)</label>
+            <label class="check wide"><input id="ignore-robots" type="checkbox"> Ignore robots.txt (only with permission)</label>
+            <label class="wide">Only follow links that match
+              <textarea id="include" rows="2" placeholder="/docs/&#10;/blog/"></textarea>
+            </label>
+            <label class="wide">Skip links that match
+              <textarea id="exclude" rows="2" placeholder="/tag/&#10;/print/"></textarea>
+            </label>
+            <p class="hint wide">Page filters are regular expressions. Leave them empty to take every page on the site.</p>
+          </div>
+        </div>
+        <div class="option-group">
+          <h3>Content</h3>
+          <div class="grid">
+            <label class="check wide"><input id="render" type="checkbox" checked> Render pages in Chrome (runs page scripts and saves the text they make)</label>
+            <label class="check wide"><input id="render-scroll" type="checkbox"> Scroll each page in Chrome to load pictures and text that appear on scroll (slower)</label>
+            <label class="check wide"><input id="external" type="checkbox"> Also download files from other sites</label>
+            <label class="check wide"><input id="overwrite" type="checkbox"> Replace files that are already saved</label>
+          </div>
+        </div>
+        <div class="option-group">
+          <h3>Advanced</h3>
+          <div class="grid">
+            <label>Parallel downloads <span class="hint inline">request speed</span>
+              <input id="threads" type="number" min="1" max="8" value="8">
+            </label>
+            <label>Pause between requests <span class="hint inline">seconds</span>
+              <input id="wait" type="number" min="0" max="30" step="0.25" value="0">
+            </label>
+            <label class="wide">Sign-in cookies file <span class="hint inline">JSON, used with Chrome render</span>
+              <input id="cookies" type="text" placeholder="/Users/you/cookies.json" spellcheck="false">
+            </label>
+            <label class="wide">User-Agent <span class="hint inline">optional; empty = Chrome on macOS</span>
+              <input id="user-agent" type="text" placeholder="Default: Chrome on macOS" spellcheck="false">
+            </label>
+          </div>
+        </div>
+      </details>
+    </form>
+
+    <section id="job" class="card job-card hidden" aria-labelledby="job-title">
+      <div class="job-head">
+        <div class="job-copy">
+          <h2 id="job-title" class="job-title">Download progress</h2>
+          <div id="job-url" class="job-url"></div>
+          <div id="job-state" class="small muted" aria-live="polite">Starting…</div>
+        </div>
+        <div class="job-actions">
+          <button id="pause" class="ghost small-btn hidden" type="button">Pause</button>
+          <button id="resume" class="primary small-btn hidden" type="button">Resume</button>
+          <button id="stop" class="ghost danger small-btn hidden" type="button">Stop</button>
+        </div>
+      </div>
+      <div class="stage-row">
+        <div class="stage-block">
+          <span class="stage-label">Current stage</span>
+          <strong id="job-stage" class="stage-value">Finding pages</strong>
+        </div>
+        <div class="stage-block">
+          <span class="stage-label">Elapsed time</span>
+          <strong id="job-elapsed" class="stage-value">0 s</strong>
+        </div>
+      </div>
+      <p id="job-activity" class="hint activity" aria-live="polite">Finding pages to save.</p>
+      <div id="bar" class="bar"><div class="bar-fill"></div></div>
+      <div class="stats">
+        <div><b id="s-pages">0</b><span>pages saved</span></div>
+        <div><b id="s-files">0</b><span>files saved</span></div>
+        <div><b id="s-size">0 B</b><span>total size</span></div>
+        <div><b id="s-errors">0</b><span>errors</span></div>
+      </div>
+      <div id="result" class="result hidden">
+        <p id="result-text"></p>
+        <div class="row">
+          <button id="open-site" class="primary" type="button">Open</button>
+          <button id="open-folder" class="ghost" type="button">Show folder</button>
+          <button id="copy-path" class="ghost" type="button">Copy folder path</button>
+        </div>
+      </div>
+      <details id="log-details" class="log-details">
+        <summary>Details</summary>
+        <pre id="log" class="log" aria-live="polite"></pre>
+      </details>
+    </section>
+
+    <section id="picker" class="card picker-screen hidden" aria-labelledby="picker-title">
+      <div class="picker-head-row">
+        <div>
+          <h2 id="picker-title">Choose what to save</h2>
+          <p id="picker-note" class="hint"></p>
+        </div>
+        <span id="picker-count" class="badge"></span>
+      </div>
+      <div class="picker-toolbar">
+        <label class="picker-search" for="picker-search">
+          <span class="sr-only">Search pages</span>
+          <input id="picker-search" type="search" placeholder="Search pages..." autocomplete="off" spellcheck="false">
+        </label>
+        <span id="picker-selected" class="picker-selected" aria-live="polite"></span>
+      </div>
+      <div class="picker-controls">
+        <label class="check picker-all"><input id="picker-all" type="checkbox" checked> All pages</label>
+        <button id="picker-none" class="ghost small-btn" type="button">Clear selection</button>
+      </div>
+      <p id="picker-estimate" class="picker-estimate" aria-live="polite"></p>
+      <p class="hint">Images and styles used by selected pages are included. Unselected pages are not saved. Your selection stays here until you download or press Back.</p>
+      <div id="picker-groups" class="picker-groups"></div>
+      <div class="picker-actions">
+        <button id="picker-cancel" class="ghost" type="button">Back</button>
+        <button id="picker-start" class="primary" type="button">Download pages</button>
+      </div>
+      <p id="picker-message" class="hint" role="status"></p>
+    </section>
+
+    <section id="queue-card" class="card hidden" aria-labelledby="queue-title">
+      <div class="card-title"><span id="queue-title">Queue</span>
+        <span id="queue-count" class="badge"></span>
+      </div>
+      <p class="hint">Addresses wait here and start one by one. Each queued address uses the options in the form when you add it. Remove an item before it starts if you change your mind.</p>
+      <ul id="queue-list" class="recent"></ul>
+      <div class="row" style="margin-top:10px">
+        <button id="queue-start" class="primary small-btn hidden" type="button">Start queue</button>
+        <button id="queue-clear" class="ghost small-btn" type="button">Clear queue</button>
+      </div>
+    </section>
+    <p id="queue-message" class="hint" role="status"></p>
+  </section>
+
+  <section id="view-library" class="view" aria-labelledby="recent-title">
+    <div class="card">
+      <div class="card-title library-title">
+        <h2 id="recent-title">Saved sites</h2>
+        <button id="refresh" class="ghost small-btn" type="button" aria-label="Refresh saved sites">Refresh</button>
+      </div>
+      <p class="hint">Your saved copies, newest first. Open one to read it, change its settings, or update it from the original website.</p>
+      <div class="library-toolbar">
+        <label class="library-search" for="library-search">
+          <span class="hint inline">Search saved sites</span>
+          <input id="library-search" type="search" placeholder="Search saved sites" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="library-sort" for="library-sort">
+          <span class="hint inline">Sort by</span>
+          <select id="library-sort">
+            <option value="modified">Last updated</option>
+            <option value="name">Name</option>
+            <option value="size">Size</option>
+          </select>
+        </label>
+      </div>
+      <div id="recent-error" class="recent-error hidden" role="alert">
+        <p id="recent-error-text"></p>
+        <button id="recent-retry" class="ghost small-btn" type="button">Retry</button>
+      </div>
+      <ul id="recent" class="site-grid" aria-label="Saved sites"><li class="site-empty">No saved sites yet.</li></ul>
+    </div>
+  </section>
+
+  <section id="view-site" class="view" aria-labelledby="site-view-title">
+    <div class="site-topbar">
+      <button id="site-back" class="ghost small-btn" type="button">Back to Saved sites</button>
+      <h2 id="site-view-title">Settings for a saved site</h2>
+    </div>
+    <p id="site-view-note" class="hint" role="status"></p>
+    <div id="server-card" class="card site-settings">
+      <div class="card-title"><span id="site-settings-title">Saved site settings</span>
+        <span id="site-server-badge" class="badge hidden"></span>
+      </div>
+      <p id="server-site-note" class="hint hidden"></p>
+      <p id="site-settings-empty" class="hint">Open Saved sites and press Settings on a site, or manage standalone server profiles from App settings.</p>
+      <div id="site-settings-body" class="hidden">
+        <section id="site-overview" class="settings-section" aria-labelledby="site-overview-title">
+          <h3 id="site-overview-title">Overview</h3>
+          <dl class="overview-grid">
+            <dt>Original address</dt><dd id="site-url">—</dd>
+            <dt>Saved folder</dt><dd id="site-folder-view">—</dd>
+            <dt>Size</dt><dd id="site-size">—</dd>
+            <dt>Last update</dt><dd id="site-updated">—</dd>
+            <dt>Start page</dt><dd id="site-start-view">—</dd>
+          </dl>
+        </section>
+        <section id="site-opening" class="settings-section" aria-labelledby="site-opening-title">
+          <h3 id="site-opening-title">Opening</h3>
+          <p class="hint">Choose the page Open shows first and see whether this site's local server is running.</p>
+          <div class="grid">
+            <label class="wide">Start page
+              <span class="field-row">
+                <select id="site-start-choice"></select>
+                <button id="site-start-save" class="ghost" type="button">Save start page</button>
+              </span>
+            </label>
+          </div>
+          <p id="site-start-message" class="hint" role="status"></p>
+          <div class="opening-row">
+            <div class="opening-status">
+              <span class="small muted">Local server</span>
+              <span id="site-server-status" class="badge">Not set up</span>
+            </div>
+            <div class="row">
+              <button id="site-open" class="primary small-btn" type="button">Open</button>
+              <button id="site-start-server" class="ghost small-btn" type="button">Start</button>
+              <button id="site-stop-server" class="ghost small-btn" type="button">Stop</button>
+            </div>
+          </div>
+          <p id="site-opening-note" class="hint"></p>
+        </section>
+        <section id="site-connection" class="settings-section" aria-labelledby="site-connection-title">
+          <h3 id="site-connection-title">Connection</h3>
+          <p class="hint">Choose where files come from when you open this saved site. Use saved files to stay on this Mac. Fill missing files from the live site needs internet and fetches only what is not saved.</p>
+          <fieldset id="server-connection-row" class="hidden">
+            <legend>Connection for this saved site</legend>
+            <div id="server-connection-choices">
+              <label class="check"><input id="site-connection-saved" type="radio" name="site-connection" value="saved" checked> Use saved files</label>
+              <label class="check"><input id="site-connection-relay" type="radio" name="site-connection" value="relay"> Fill missing files from the live site (needs internet)</label>
+              <p class="hint">The relay is off with Use saved files. Saved scripts can still make their own network requests; SiteGrab does not block them. A mode is not fully offline unless network access is blocked and tested.</p>
+            </div>
+            <p id="server-connection-note" class="hint hidden"></p>
+          </fieldset>
+        </section>
+        <section id="site-next-update" class="settings-section" aria-labelledby="site-update-title">
+          <h3 id="site-update-title">Next update</h3>
+          <p class="hint"><strong>Used for the next update.</strong> Press Update on this site in Saved sites to apply these settings. Leave Selected pages empty to check every page again.</p>
+          <div class="grid">
+            <label>Page depth <span class="hint inline">links to follow</span>
+              <input id="site-update-depth" type="number" min="0" max="30" value="5">
+            </label>
+            <label>Maximum pages
+              <input id="site-update-pages" type="number" min="1" max="200000" value="500">
+            </label>
+            <label class="check wide"><input id="site-update-render" type="checkbox" checked> Render pages in Chrome</label>
+            <label class="check wide"><input id="site-update-render-scroll" type="checkbox"> Scroll each page in Chrome</label>
+            <label class="wide">Selected pages <span class="hint inline">one address per line; empty means all pages</span>
+              <textarea id="site-update-selected" rows="3" placeholder="https://example.com/about/"></textarea>
+            </label>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button id="site-update-save" class="primary" type="button">Save next update settings</button>
+          </div>
+          <p id="site-update-message" class="hint" role="status"></p>
+        </section>
+        <section id="site-advanced" class="settings-section" aria-labelledby="site-advanced-title">
+          <h3 id="site-advanced-title">Advanced</h3>
+          <p class="hint">Server template, port, custom code, cookies and logs for this saved site.</p>
+          <p class="hint">Open uses saved local files by default. Pick a folder, then press Add server. Nothing starts by itself. Template, port, cookies and custom code are under Advanced. The folder check is a hint: it reads saved files only and cannot find every request that a script builds while it runs.</p>
+          <p class="hint">If you change the settings of a server that is running on this Mac, stop it and start it again to use the new settings.</p>
+          <p id="site-server-config" class="hint"></p>
+          <div class="grid">
+            <label id="server-site-choice-row" class="wide hidden">Configuration for this site
+              <select id="server-site-choice"></select>
+            </label>
+            <label>Name
+              <input id="server-name" type="text" maxlength="80" placeholder="My local site">
+            </label>
+            <div id="server-folder-row" class="wide">
+              <label id="server-folder-label">Folder
+                <span class="field-row">
+                  <input id="server-folder" type="text" placeholder="/Users/you/Sites/example" spellcheck="false">
+                  <button id="server-pick" class="ghost" type="button">Choose…</button>
+                </span>
+              </label>
+            </div>
+          </div>
+          <details id="server-advanced">
+            <summary>Server template, port and custom code</summary>
+            <div class="grid">
+              <label class="wide">Template
+                <select id="server-template"></select>
+              </label>
+              <p id="server-template-desc" class="hint wide"></p>
+              <label id="server-start-row" class="wide">Start file
+                <span class="field-row">
+                  <input id="server-start" type="text" placeholder="index.html" spellcheck="false">
+                  <button id="server-starter" class="ghost hidden" type="button">Write starter server.py</button>
+                </span>
+              </label>
+              <label id="server-port-row">Port
+                <input id="server-port" type="number" min="0" max="65535" value="0">
+              </label>
+              <label id="server-target-row">Live address
+                <input id="server-target" type="text" placeholder="https://example.com" spellcheck="false">
+              </label>
+              <label id="server-cookies-row" class="wide">Cookies file
+                <input id="server-cookies" type="text" placeholder="/Users/you/cookies.json" spellcheck="false">
+              </label>
+              <label id="server-command-row" class="wide">Command
+                <input id="server-command" type="text" placeholder="./start-server.sh {port}" spellcheck="false">
+              </label>
+              <label id="server-spa-row" class="check"><input id="server-spa" type="checkbox"> Clean URLs go back to the start file</label>
+              <label id="server-readonly-row" class="check"><input id="server-readonly" type="checkbox"> Read-only forms (a submit is not sent)</label>
+              <p id="server-code-note" class="hint wide hidden">Custom code runs one Python file in a sandbox on a local port. {{code_note}}</p>
+            </div>
+          </details>
+          <div class="row" style="margin-top:14px">
+            <button id="server-check" class="ghost" type="button">Check this folder</button>
+            <button id="server-save" class="primary" type="button">Add server</button>
+            <button id="server-cancel" class="ghost hidden" type="button">Cancel edit</button>
+          </div>
+          <p id="server-check-result" class="hint"></p>
+          <div id="server-live-offer" class="readonly-offer hidden">
+            <p class="hint">Keep this page? <button id="server-save-live" class="ghost small-btn" type="button">Save what I see now</button> Uses Chrome and the cookies file (optional).</p>
+            <p id="server-live-message" class="hint"></p>
+            <div id="server-live-actions" class="row hidden">
+              <button id="server-live-open" class="primary small-btn" type="button">Open copy</button>
+              <button id="server-live-folder" class="ghost small-btn" type="button">Show folder</button>
+            </div>
+          </div>
+          <p id="server-message" class="hint" role="status" aria-live="polite"></p>
+          <input id="server-file" type="hidden">
+          <input id="server-mode" type="hidden">
+          <details id="site-server-logs" class="server-logs">
+            <summary>Local servers, saved configurations and logs</summary>
+            <div class="row" style="margin-top:8px;align-items:center">
+              <p class="hint" style="margin:0;flex:1">Saved server configurations for all sites are listed here. Open a running server to see its log.</p>
+              <button id="server-refresh" class="ghost small-btn" type="button" aria-label="Refresh local servers">Refresh</button>
+            </div>
+            <ul id="servers" class="recent"><li class="small muted">No local servers yet.</li></ul>
+          </details>
+          <details id="ai-box">
+            <summary>AI fill (optional)</summary>
+            <p class="hint">Off by default. AI only fills the fields of the template you selected. It cannot change the type, add a command, or skip a check.</p>
+            <div class="grid">
+              <label class="check wide"><input id="ai-enabled" type="checkbox"> Use AI to fill this form</label>
+              <label>AI service
+                <select id="ai-provider">
+                  <option value="local">On this Mac (Ollama)</option>
+                  <option value="cloud">Cloud (OpenAI-compatible)</option>
+                </select>
+              </label>
+              <label>Address
+                <input id="ai-base" type="text" placeholder="http://127.0.0.1:11434/v1" spellcheck="false">
+              </label>
+              <label>Model
+                <input id="ai-model" type="text" placeholder="llama3.1" spellcheck="false">
+              </label>
+              <label>Key (cloud)
+                <input id="ai-key" type="password" autocomplete="new-password" placeholder="Saved in the Keychain">
+              </label>
+            </div>
+            <div class="row" style="margin-top:10px">
+              <button id="ai-save" class="ghost" type="button">Save AI settings</button>
+              <button id="ai-forget" class="ghost danger" type="button">Remove key</button>
+            </div>
+            <p id="ai-state" class="hint"></p>
+            <label class="wide" style="margin-top:12px">What should AI fill?
+              <textarea id="ai-prompt" rows="2" placeholder="For example: This is my game folder. Use index.html and any free port."></textarea>
+            </label>
+            <div class="row" style="margin-top:10px">
+              <button id="ai-fill" class="ghost" type="button">Fill fields with AI</button>
+              <button id="ai-apply" class="primary" type="button" disabled>Apply</button>
+            </div>
+            <pre id="ai-preview" class="log hidden" style="height:auto;max-height:220px"></pre>
+            <p class="hint">The folder path and your note go to the AI service. The key is not sent anywhere except the AI address you set. AI is not needed; the form works alone.</p>
+          </details>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-settings" class="view" aria-labelledby="settings-title">
+    <div class="card settings-panel">
+      <h2 id="settings-title">App settings</h2>
+      <p class="hint">These preferences apply to every site on this Mac. Each saved site keeps its own server and update settings.</p>
+
+      <section class="settings-section" aria-labelledby="settings-download-title">
+        <h3 id="settings-download-title">Default download folder and options</h3>
+        <p class="hint">New downloads start with these options. You can still change them on the home screen for one download.</p>
+        <div class="folder-row">
+          <span>Default download folder</span>
+          <code id="settings-folder">—</code>
+          <button id="settings-folder-change" class="ghost small-btn" type="button">Change</button>
+        </div>
+        <p id="settings-folder-message" class="hint" role="status"></p>
+        <div class="grid">
+          <label>Page depth
+            <input id="settings-depth" type="number" min="0" max="30" value="5">
+          </label>
+          <label>Maximum pages
+            <input id="settings-pages" type="number" min="1" max="200000" value="500">
+          </label>
+          <label class="check wide"><input id="settings-render" type="checkbox" checked> Render pages in Chrome by default</label>
+          <label class="check wide"><input id="settings-render-scroll" type="checkbox"> Scroll each page in Chrome by default</label>
+          <label class="check wide"><input id="settings-external" type="checkbox"> Also download files from other sites by default</label>
+        </div>
+        <details id="settings-more-options" class="more-options">
+          <summary>More default download options</summary>
+          <div class="grid">
+            <label>Parallel downloads <span class="hint inline">request speed</span>
+              <input id="settings-threads" type="number" min="1" max="8" value="8">
+            </label>
+            <label>Pause between requests <span class="hint inline">seconds</span>
+              <input id="settings-wait" type="number" min="0" max="30" step="0.25" value="0">
+            </label>
+            <label class="check wide"><input id="settings-overwrite" type="checkbox"> Replace files that are already saved</label>
+            <label class="check wide"><input id="settings-sitemap" type="checkbox" checked> Read sitemaps for more pages</label>
+            <label class="check wide"><input id="settings-ignore-robots" type="checkbox"> Ignore robots.txt (only with permission)</label>
+            <label class="wide">Sign-in cookies file <span class="hint inline">optional, used with Chrome render</span>
+              <input id="settings-cookies" type="text" placeholder="/Users/you/cookies.json" spellcheck="false">
+            </label>
+            <label class="wide">User-Agent <span class="hint inline">optional; empty = Chrome on macOS</span>
+              <input id="settings-user-agent" type="text" placeholder="Default: Chrome on macOS" spellcheck="false">
+            </label>
+            <label class="wide">Only follow links that match
+              <textarea id="settings-include" rows="2" placeholder="/docs/&#10;/blog/"></textarea>
+            </label>
+            <label class="wide">Skip links that match
+              <textarea id="settings-exclude" rows="2" placeholder="/tag/&#10;/print/"></textarea>
+            </label>
+            <p class="hint wide">Page filters are regular expressions. Leave them empty to take every page on the site.</p>
+          </div>
+        </details>
+      </section>
+
+      <section class="settings-section" aria-labelledby="settings-look-title">
+        <h3 id="settings-look-title">Appearance and text size</h3>
+        <div class="grid">
+          <label>Appearance
+            <select id="settings-theme">
+              <option value="system">Use system setting</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+          <label>Text size
+            <select id="settings-text-size">
+              <option value="small">Small</option>
+              <option value="medium">Medium</option>
+              <option value="large">Large</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section class="settings-section" aria-labelledby="settings-browser-title">
+        <h3 id="settings-browser-title">Browser and Chrome location</h3>
+        <div class="grid">
+          <label>Default browser
+            <select id="settings-browser">
+              <option value="system">System default browser</option>
+              <option value="chrome">Google Chrome</option>
+            </select>
+          </label>
+          <label>Chrome location
+            <input id="settings-chrome" type="text" placeholder="Find Chrome automatically" spellcheck="false">
+          </label>
+        </div>
+        <p class="hint">Default browser is used by Open. Chrome location is used when pages render in Chrome. Leave Chrome location empty to find Chrome automatically.</p>
+      </section>
+
+      <section class="settings-section" aria-labelledby="settings-profiles-title">
+        <h3 id="settings-profiles-title">Standalone server profiles</h3>
+        <p class="hint">Serve folders outside your saved sites, or edit server profiles on their own. Saved sites keep their own server settings.</p>
+        <button id="settings-profiles" class="ghost" type="button">Manage standalone server profiles</button>
+      </section>
+
+      <section class="settings-section" aria-labelledby="settings-restore-title">
+        <h3 id="settings-restore-title">Restore defaults</h3>
+        <p id="restore-defaults-note" class="hint">Restore defaults resets the default download folder, download options, appearance, text size, default browser and Chrome location. Saved sites and server profiles do not change.</p>
+        <button id="restore-defaults" class="ghost danger" type="button">Restore defaults</button>
+      </section>
+
+      <div class="row" style="margin-top:18px">
+        <button id="settings-save" class="primary" type="button">Save app settings</button>
+      </div>
+      <p id="settings-message" class="hint" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+  </main>
+
+  <footer>
+    {{app}} {{version}} · runs on this Mac only · <button id="quit" type="button">Quit {{app}}</button>
+  </footer>
+</div>
+
+<script>
+{{script}}
+</script>
+</body>
+</html>

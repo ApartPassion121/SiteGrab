@@ -29,9 +29,13 @@ python3 -m pip install .
 1. Double-click **SiteGrab.app**.
 2. One window opens with the SiteGrab page inside it. It opens no
    Terminal window and no browser tab.
-3. Type a website address and press **Download**. Pages render in Chrome
-   by default (one tick under the address). Clear the tick to save
-   without Chrome.
+3. Type a website address and press **Find pages**. SiteGrab shows the
+   pages it finds, then you choose what to save. Pages render in Chrome
+   by default under **More download options**. Clear the Chrome tick to
+   save without Chrome. Under **More download options**, **Pages** has the
+   depth, maximum pages and page filters, **Content** has external files,
+   Chrome rendering and scrolling, and **Advanced** has request speed,
+   cookies and the user agent.
 
 The window has **Start** and **Stop** buttons in its toolbar. **Stop**
 stops the local SiteGrab service. This stops a running download, the open
@@ -47,9 +51,9 @@ specific Python, set `SITEGRAB_PYTHON` to its path in the environment
 before you start the app. The app carries its own copy of the SiteGrab
 files and templates.
 
-The **Open site** button opens a saved copy in your default browser. That
-needs a small local web server on this Mac, which stops when you quit
-SiteGrab or press **Stop**.
+The **Open site** button opens a saved copy in your default browser with
+saved local files by default. That needs a small local web server on this
+Mac, which stops when you quit SiteGrab or press **Stop**.
 
 If macOS blocks the app the first time, open **System Settings** >
 **Privacy & Security** and choose **Open Anyway** for SiteGrab. On older
@@ -61,6 +65,17 @@ in a browser tab, or run `./bin/sitegrab --gui` from Terminal.
 
 To build the app again from its source, run `./macapp/build.sh`. It needs
 the Xcode command line tools and makes an app for Apple and Intel Macs.
+To build the app and `sitegrab.zip` together, then check that every
+bundled copy matches the source, run:
+
+```sh
+python3 macapp/release.py
+```
+
+The release script stops with an error if a bundled file is missing,
+extra, or different from its source. To check existing files without
+building them again, run `python3 macapp/release.py --check`. Publish
+only files that pass this check.
 
 From Terminal:
 
@@ -77,26 +92,41 @@ echo 'export PATH="$PATH:'"$PWD"'/bin"' >> ~/.zshrc
 
 ### Pick pages before download
 
-In the app, **Download** first finds pages from links and sitemaps. It
+In the app, **Find pages** first finds pages from links and sitemaps. It
 reads the start page, each sitemap page, and pages linked from them up
-to the **Depth** limit, plus sitemaps. It shows the pages in groups
-(sections). This step saves no files and does not start Chrome.
+to the **Page depth** limit, plus sitemaps. It shows the pages on the
+**Choose what to save** screen in groups (sections). This step saves no
+files and does not start Chrome. If the Chrome tick is on but Chrome is
+not available, the log says **Chrome is unavailable; the download will
+use basic mode.** The next download uses basic mode until Chrome is
+installed.
 
-- Every page starts checked. Clear a page to leave it out. Clear a
-  section checkbox to leave out the whole section. Use **Select all** and
-  **Select none** for the whole list.
+- Every page starts checked. Clear a page or a section checkbox to leave
+  it out. Use the **All pages** checkbox, or **Clear selection**, for the
+  whole list. Type in **Search pages...** to filter a long list.
+- The screen shows the selected count, such as **24 of 30 selected**, and
+  an estimated page count. Images and styles used by selected pages are
+  included. Your selection stays visible until you press **Download N
+  pages** or **Back**.
 - Press **Download N pages** to save only the checked pages and the files
   they use (styles, scripts, images and fonts). Links to unchecked pages
   stay online.
 - Discovery checks up to 200 pages for links and shows up to 2000 pages.
-  **Max pages** sets how many pages discovery checks for links and the
-  normal download limit. **Depth**, **Include**, **Exclude**, robots.txt
-  and **Read sitemaps** set the limits and filters for the list.
+  **Maximum pages** sets how many pages discovery checks for links and
+  the normal download limit. **Page depth**, **Only follow links that
+  match**, **Skip links that match**, robots.txt and **Read sitemaps** set
+  the limits and filters for the list.
 - Press **Stop** during discovery to keep the pages found so far. Press
-  **Cancel** to close the list.
+  **Back** to close the list and change the address or options.
 - From Terminal, `sitegrab` still downloads without the page picker.
 
 ### Pause, resume and queue downloads
+
+The download has its own progress card. **Current stage** shows **Finding
+pages**, **Downloading** or **Preparing the copy**. The card shows pages
+and files saved, elapsed time, current activity and **Pause**, **Resume**
+and **Stop** buttons. Technical messages are in the collapsed **Details**
+section.
 
 - Press **Pause** during a download. SiteGrab stops it and keeps the files
   already saved. Press **Resume** to continue from the same place. The
@@ -112,8 +142,10 @@ to the **Depth** limit, plus sitemaps. It shows the pages in groups
   folder. If you close the app, they are still there when you open it
   again. Press **Start queue** to start waiting addresses after you open
   the app.
-- **Remove** takes one address out of the queue. **Clear queue** removes
-  all waiting addresses. These actions do not delete saved files.
+- Each queued address shows its queue position, such as **Position 1 of
+  3**. **Remove** takes one address out of the queue before it starts.
+  **Clear queue** removes all waiting addresses. These actions do not
+  delete saved files.
 
 ## What it saves
 
@@ -234,37 +266,61 @@ type that Chrome reads.
 
 ## Open a saved site
 
-In the app, press **Open site** (or **Open** next to a recent download).
-SiteGrab starts a small web server on this Mac at `127.0.0.1` and opens the
-saved page there. This is needed because browsers block JavaScript modules
-and `fetch()` on `file://` pages. The server stops when you quit SiteGrab.
+In the app, press **Open** on a saved site (or **Open** in the download
+result). SiteGrab starts a small web server on this Mac at `127.0.0.1`
+and opens the saved page there. This is needed because browsers block
+JavaScript modules and `fetch()` on `file://` pages. The server stops
+when you quit SiteGrab.
 
-**Recent downloads** shows the size of each saved site. When a download
-ends, SiteGrab says **Download complete. Some features may still need the
-original website.** It shows the saved files, the failed and skipped
-links, and the possible live requests that the folder check found. The
-folder check is a hint: it reads saved files only and cannot find every
-request that a script builds while it runs. Press **Delete** to
-remove a saved site. SiteGrab asks first and names the folder. Delete removes
-only that site's folder and its files. It cannot be undone. It does not touch
-other folders.
+**Saved sites** is your library. Each card shows the site name, its
+original address, size and last updated date. Use **Search saved sites**
+to filter the list, or sort by **Last updated**, **Name** or **Size**. Each
+card has **Open**, **Settings**, **Update** and **More**. **Show folder**
+and **Delete** are inside **More**. **Delete** asks first and names the
+folder. It removes only that site's folder and its files. It cannot be
+undone. It does not touch other folders.
 
 If a saved local server uses that folder, SiteGrab shows it in the question
 before you confirm. A running server stops before the folder is removed.
-Its server file in `~/.sitegrab/servers` stays saved. Remove the server in
-the Local servers panel when you no longer need it.
+Its server file in `~/.sitegrab/servers` stays saved.
 
-Each saved site has a **Settings** button next to **Open**, **Folder** and
-**Delete**. **Settings** fills the folder from that site and shows its
-server settings. If the site has no server yet, SiteGrab runs the folder
-check and shows a likely setup. Press **Add server** to save it. **Open**
-then starts that server profile and opens its address. If more than one
-server profile uses the folder, Settings shows a list, and Open uses the
-profile you pick. If a site has no server profile, **Open** uses the
-simple viewer as before. Profiles for other folders stay in the **Local
-servers** panel.
+When a download ends, SiteGrab says **Download complete. Some features may
+still need the original website.** It shows the saved files, the failed
+and skipped links, and the possible live requests that the folder check
+found. The folder check is a hint: it reads saved files only and cannot
+find every request that a script builds while it runs.
 
-Settings also has the connection choice for that site. **Use saved files**
+If **Saved sites** cannot load, the card shows the error and a **Retry**
+button. The page has a **Skip to main content** link, visible focus rings,
+plain buttons and landmark regions for screen readers. The layout wraps
+for narrow windows without hiding actions.
+
+Press **Settings** on a saved site to open its dedicated settings screen:
+
+- **Overview** shows the original address, saved folder, size, last update
+  and start page.
+- **Opening** lets you choose the start page, shows whether the local
+  server or built-in viewer is running, and has **Open**, **Start** and
+  **Stop** where they apply. A linked server profile and the Opening
+  screen use the same start page.
+- **Connection** offers **Use saved files** or **Fill missing files from
+  the live site** and shows which one is selected.
+- **Next update** keeps page depth, maximum pages, selected pages and
+  Chrome rendering together. These settings are marked **Used for the next
+  update.** Press **Update** in **Saved sites** to apply them. Leave
+  Selected pages empty to check all pages again.
+- **Advanced** holds the server template, port, custom code, cookies and
+  logs. It shows the selected server configuration and **Save changes**.
+
+If the site has no server yet, SiteGrab runs the folder check and shows a
+likely setup. Press **Add server** to save it. **Open** then starts that
+server profile and opens its address. If more than one server profile
+uses the folder, Advanced shows a list, and Open uses the profile you
+pick. If a site has no server profile, **Open** uses the simple viewer.
+Standalone profiles are under **App settings** > **Manage standalone
+server profiles**.
+
+Connection also appears in this settings screen. **Use saved files**
 turns the relay off. **Fill missing files from the live site** turns the
 relay on and needs internet. SiteGrab remembers this choice for that site.
 With the relay off, saved scripts can still make their own network
@@ -327,11 +383,15 @@ online, and keep the reply:
 ./bin/sitegrab serve ~/Downloads/SiteGrab/example.com --relay
 ```
 
-In the app, press **Settings** next to a saved site and look at
-**Connection for this saved site**. Choose **Use saved files** to turn the
-relay off, or **Fill missing files from the live site (needs internet)** to
-turn it on. SiteGrab remembers this choice for that site. The relay switch
-is no longer in the download **Options**.
+In the app, press **Settings** on a saved site and look at **Connection**.
+Choose **Use saved files** to turn the relay off, or **Fill missing files
+from the live site (needs internet)** to turn it on. SiteGrab remembers
+this choice for that site. The relay switch is not in **More download
+options**. SiteGrab keeps these settings in the site's `.sitegrab` file
+and keeps them when a new download updates the site. It also keeps the
+start page choice and **Next update** settings there. If you move a saved
+site folder and the old path is gone, SiteGrab links its saved server
+profile to the new path.
 
 - **Use saved files** turns the relay off. Saved scripts can still make
   their own network requests. SiteGrab does not block them. Do not call this
@@ -350,11 +410,20 @@ is no longer in the download **Options**.
 
 ## Local servers
 
-The **Local servers** panel in the app starts a saved folder or a small
-Python file on this Mac. Choose a template, pick a folder, and press
-**Check this folder** before you start. Nothing starts by itself. To set up
-a server for a saved site, use the **Settings** button next to that site.
-Standalone profiles for other folders stay in this panel.
+The **Advanced** section of a saved site's settings starts a server for
+that saved site. **App settings** > **Manage standalone server profiles**
+opens the same form for a folder that is not a saved site. By default the
+form uses **Files**, which serves local files. Pick a folder and press
+**Add server**; SiteGrab checks the folder when you pick or change it. You
+can also press **Check this folder**. Nothing starts by itself.
+
+Template, start file, port, live address, cookies, extra options and
+custom code are under the **Server template, port and custom code**
+section. The **Local servers, saved configurations and logs** section
+shows each saved configuration and its log for **Game server** and
+**Custom code**. The server list shows **Running on this Mac** or
+**Stopped**. If you change the settings of a server that is running on
+this Mac, stop it and start it again to use the new settings.
 
 - The folder check is a hint. It reads only local files. It makes no
   network request and starts no server. It marks one template **Likely**
@@ -495,9 +564,12 @@ and add `--render-scroll` with it to scroll each page:
 - The page scripts run. Use it only on sites you trust. SiteGrab answers
   form posts and other changes with an empty reply, so they do nothing.
   The site still sees a real browser visit.
-- Google Chrome must be installed. If the app cannot find Chrome, it saves
-  without Chrome and shows a warning in the log. In Terminal, use
-  `--browser PATH` for Chrome Beta, Chromium, Edge or Brave.
+- Google Chrome must be installed. If the app cannot find Chrome during
+  discovery or at the start of a download, it logs
+  **Chrome is unavailable; the download will use basic mode.** and saves
+  with basic mode. After a download, the result and the log say
+  **Mode used: Chrome render.** or **Mode used: Basic mode.** In Terminal,
+  use `--browser PATH` for Chrome Beta, Chromium, Edge or Brave.
 - `--cookies FILE` reads a JSON cookie list or a browser storage-state file
   (`{"cookies": [...], "origins": [...]}`). This opens member pages. Keep
   the file private: it holds sign-in data.
@@ -715,6 +787,29 @@ address, its local file, its status, and the server's `ETag` and
 - Download only sites you have the right to copy. The tool is for personal
   reading saved copies, backups of your own site, and research.
 
+## App settings
+
+Press **Settings** in the top bar to change preferences shared by all
+sites. They live in `~/.sitegrab/settings.json`.
+
+- **Default download folder and options** sets the folder for new
+  downloads and the starting depth, maximum pages, Chrome rendering,
+  scrolling and external files. **More default download options** covers
+  request speed, saved files, sitemaps, robots.txt, cookies, user agent
+  and page filters. You can still change the options on the home screen
+  for one download.
+- **Appearance and text size** chooses System, Light or Dark, and Small,
+  Medium or Large text.
+- **Browser and Chrome location** chooses the system browser or Google
+  Chrome for **Open**, and an optional Chrome program path for rendering
+  and **Save what I see now**. Leave Chrome location empty to find Chrome
+  automatically.
+- **Standalone server profiles** opens server profiles that are not linked
+  to a saved site.
+- **Restore defaults** resets the default download folder, download
+  options, appearance, text size, default browser and Chrome location.
+  Saved sites and server profiles do not change.
+
 ## Files
 
 ```
@@ -739,11 +834,16 @@ sitegrab/code_runner.py  Custom code sandbox and limits
 sitegrab/templates/   plain text server templates
 sitegrab/ai.py        optional AI field fill and key storage
 sitegrab/openers.py   open pages and folders on each system
+sitegrab/preferences.py  app-wide settings shared by all sites
 sitegrab/interactive.py  find exercise tests and rewrite their forms
 sitegrab/java_runner.py  compile and run Java tests in a sandbox
-sitegrab/webui.py     local web interface
+sitegrab/webui.py     local web interface server
+sitegrab/webui_assets.py  load and join the page files
+sitegrab/ui/          page markup, style and browser script
 pyproject.toml        package metadata and command
 selftest.py           self-test with a local test website
+tests/                test groups called by selftest.py
+macapp/release.py     build the app and ZIP; check bundled copies
 ```
 
 ## Self-test
@@ -753,7 +853,8 @@ python3 selftest.py
 ```
 
 The test starts a small website on this Mac, downloads it, and checks every
-saved link. It removes its files when it ends.
+saved link. It also checks the release build and copies. It removes its
+files when it ends.
 
 ## License
 

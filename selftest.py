@@ -19,7 +19,6 @@ import zlib
 import os
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
-import plistlib
 import posixpath
 import queue
 import shutil
@@ -41,8 +40,8 @@ sys.path.insert(0, str(ROOT))
 from sitegrab import cli as cli_module  # noqa: E402
 from sitegrab import compression as compression_module  # noqa: E402
 from sitegrab import engine as engine_module  # noqa: E402
-from sitegrab import openers as openers_module  # noqa: E402
 from sitegrab import paths as paths_module  # noqa: E402
+from sitegrab import preferences as preferences_module  # noqa: E402
 from sitegrab import java_runner, interactive, rewrite, tls  # noqa: E402
 from sitegrab import ai as ai_module  # noqa: E402
 from sitegrab import code_runner as code_runner_module  # noqa: E402
@@ -52,6 +51,9 @@ from sitegrab import servers as servers_module  # noqa: E402
 from sitegrab import webui as webui_module  # noqa: E402
 from sitegrab.engine import Crawler, Options  # noqa: E402
 from sitegrab.serve import start_viewer, stop_viewer  # noqa: E402
+from tests import (macapp_checks, release_checks, render_checks as render_mode_checks,
+                   tls_checks, webui_checks)  # noqa: E402
+from tests.support import check  # noqa: E402
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAE"
@@ -1034,14 +1036,6 @@ def crawl(url, out_root, depth, overwrite=False, include=(), robots=True,
     return crawler.run(), events
 
 
-def check(name, ok, detail=""):
-    if ok:
-        print("  ok   %s" % name)
-        return True
-    print("  FAIL %s%s" % (name, " — " + detail if detail else ""))
-    return False
-
-
 def saved_links(folder):
     """Every local link in the saved pages and styles, with its target."""
     files = [p for p in folder.rglob("*") if p.is_file() and p.suffix in (".html", ".htm", ".css")]
@@ -1255,6 +1249,11 @@ def main():
                          for item in result.to_dict().get("error_messages") or []),
                      repr(result.error_messages[:3])):
             failures.append("failed file names")
+        if not check("download result reports basic mode on a normal crawl",
+                     result.to_dict().get("render_mode") == "basic"
+                     and result.to_dict().get("render_mode_label") == "Basic mode",
+                     repr(result.to_dict().get("render_mode"))):
+            failures.append("render mode basic")
 
         stock_result, _stock_events = crawl(url + "completion.html",
                                             tmp / "run-completion", 0,
@@ -1813,171 +1812,7 @@ def main():
             failures.append("relay no marker")
 
         print("\nWeb interface safety")
-        length_checks = (
-            webui_module._body_length("12") == 12
-            and webui_module._body_length(None) == 0
-            and webui_module._body_length(" -1 ") is None
-            and webui_module._body_length("not a number") is None
-        )
-        if not check("bad Content-Length values are rejected", length_checks):
-            failures.append("webui content length")
-        conn_root = tmp / "webui-root"
-        conn_site = conn_root / "conn-site"
-        conn_site.mkdir(parents=True)
-        (conn_site / "index.html").write_text("<h1>Conn</h1>\n", encoding="utf-8")
-        (conn_site / ".sitegrab").write_text(json.dumps({
-            "url": "https://conn.example/", "start": "index.html", "paths": {},
-        }), encoding="utf-8")
-        webui_app = webui_module.App(str(conn_root), "")
-        webui_page = webui_app.page()
-        if not check("download options no longer hide a global relay switch",
-                     'id="relay"' not in webui_page
-                     and 'relay: $("relay").checked' not in webui_page
-                     and 'id="server-connection-row"' in webui_page
-                     and 'id="site-connection-saved"' in webui_page
-                     and 'id="site-connection-relay"' in webui_page
-                     and "Use saved files" in webui_page
-                     and "Fill missing files from the live site" in webui_page
-                     and "needs internet" in webui_page
-                     and "Saved scripts can still make their own network requests" in webui_page
-                     and "/api/recent/connection" in webui_page
-                     and "saveSiteConnection" in webui_page):
-            failures.append("webui relay")
-        relay_flags = []
-        real_open_viewer = webui_app._open_viewer
-        webui_app._open_viewer = (
-            lambda site_dir, start_file="", relay=False:
-            relay_flags.append(relay) or {"ok": True})
-        try:
-            webui_app.open_target({"target": "site-path",
-                                   "path": str(conn_site), "relay": True})
-            saved_conn = webui_app.set_site_connection({"name": "conn-site",
-                                                        "connection": "relay"})
-            webui_app.open_target({"target": "site-path",
-                                   "path": str(conn_site)})
-            saved_saved = webui_app.set_site_connection({"name": "conn-site",
-                                                         "relay": False})
-            webui_app.open_target({"target": "site-path",
-                                   "path": str(conn_site)})
-        finally:
-            webui_app._open_viewer = real_open_viewer
-        conn_marker = json.loads((conn_site / ".sitegrab").read_text("utf-8"))
-        if not check("saved site connection is remembered per site and used by Open",
-                     relay_flags == [False, True, False]
-                     and saved_conn.get("site", {}).get("relay") is True
-                     and saved_saved.get("site", {}).get("connection") == "saved"
-                     and conn_marker.get("connection") == "saved",
-                     repr((relay_flags, saved_conn, saved_saved))[:240]):
-            failures.append("webui relay pass")
-        webui_server = ThreadingHTTPServer(("127.0.0.1", 0),
-                                          webui_module.make_handler(webui_app))
-        webui_server.daemon_threads = True
-        webui_thread = threading.Thread(target=webui_server.serve_forever,
-                                        daemon=True)
-        webui_thread.start()
-        webui_port = webui_server.server_address[1]
-
-        def raw_post(content_length):
-            client = socket.create_connection(("127.0.0.1", webui_port), timeout=5)
-            try:
-                request = (
-                    "POST /api/start HTTP/1.1\r\n"
-                    "Host: 127.0.0.1:%d\r\n"
-                    "X-SiteGrab: %s\r\n"
-                    "Content-Length: %s\r\n\r\n"
-                    % (webui_port, webui_app.token, content_length)
-                ).encode("ascii")
-                client.sendall(request)
-                return client.recv(4096)
-            finally:
-                client.close()
-
-        try:
-            malformed = raw_post("not a number")
-            negative = raw_post("-1")
-            if not check("bad Content-Length headers get 400",
-                         b" 400 " in malformed.split(b"\r\n", 1)[0]
-                         and b" 400 " in negative.split(b"\r\n", 1)[0],
-                         "%r %r" % (malformed[:80], negative[:80])):
-                failures.append("webui content length request")
-        finally:
-            webui_server.shutdown()
-            webui_server.server_close()
-            webui_thread.join(timeout=5)
-
-        race_root = tmp / "webui-race"
-        race_site = race_root / "site"
-        race_site.mkdir(parents=True)
-        (race_site / "index.html").write_text(
-            "<!doctype html><h1>Race</h1>\n", encoding="utf-8")
-        race_app = webui_module.App(str(race_root), "")
-        start_barrier = threading.Barrier(2)
-        started_servers = []
-        start_lock = threading.Lock()
-        real_start_viewer = webui_module.start_viewer
-
-        def racing_start_viewer(site, **kwargs):
-            server, port = real_start_viewer(site, **kwargs)
-            with start_lock:
-                started_servers.append(server)
-            start_barrier.wait(timeout=5)
-            return server, port
-
-        old_open_url = webui_module.open_url
-        webui_module.start_viewer = racing_start_viewer
-        webui_module.open_url = lambda url: True
-        race_errors = []
-
-        def open_race_viewer():
-            try:
-                race_app._open_viewer(str(race_site), "index.html")
-            except Exception as exc:
-                race_errors.append(str(exc))
-
-        race_threads = [threading.Thread(target=open_race_viewer, daemon=True)
-                        for _ in range(2)]
-        try:
-            for thread in race_threads:
-                thread.start()
-            for thread in race_threads:
-                thread.join(timeout=20)
-        finally:
-            webui_module.start_viewer = real_start_viewer
-            webui_module.open_url = old_open_url
-        live_servers = [server for server, _ in race_app.viewers.values()]
-        stopped_servers = [server for server in started_servers
-                           if server not in live_servers]
-        stopped_socket = getattr(stopped_servers[0], "socket", None) if stopped_servers else None
-        race_ok = (
-            not race_errors
-            and len(started_servers) == 2
-            and len(race_app.viewers) == 1
-            and len(live_servers) == 1
-            and len(stopped_servers) == 1
-            and (stopped_socket is None or stopped_socket.fileno() == -1)
-        )
-        if not check("viewer race keeps one live server", race_ok,
-                     "started=%d live=%d errors=%r"
-                     % (len(started_servers), len(live_servers), race_errors[:2])):
-            failures.append("viewer race")
-        race_app.close_viewers()
-
-        opened_urls = []
-        old_browser_open = openers_module.webbrowser.open
-        openers_module.webbrowser.open = (
-            lambda url: opened_urls.append(url) or True)
-        try:
-            url_ok = openers_module.open_url("http://127.0.0.1:1/")
-        finally:
-            openers_module.webbrowser.open = old_browser_open
-        if not check("URL opener uses the browser",
-                     url_ok and opened_urls == ["http://127.0.0.1:1/"]):
-            failures.append("url opener")
-        if not check("folder opener commands are cross-platform",
-                     openers_module.folder_command("a", "darwin") == ["open", "a"]
-                     and openers_module.folder_command("a", "linux") == ["xdg-open", "a"]
-                     and openers_module.folder_command("a", "win32") is None):
-            failures.append("folder opener")
+        failures.extend(webui_checks.run(tmp, check))
 
         print("\nLocal exercise runner")
         exercise_result, _ = crawl(url + "monkey.html", tmp / "run-exercise", 0,
@@ -2816,6 +2651,10 @@ def main():
                 ("browser image made local", 'src="img/render.png"' in text7,
                  text7[-500:]),
                 ("browser page is utf-8", 'charset="utf-8"' in text7.lower()),
+                ("browser render mode reported",
+                 result7.to_dict().get("render_mode") == "chrome"
+                 and result7.to_dict().get("render_mode_label") == "Chrome render",
+                 repr(result7.to_dict().get("render_mode"))),
             ]
             for item in render_checks:
                 name, ok = item[0], item[1]
@@ -3251,6 +3090,10 @@ def main():
                      and "folder check is a hint" in finished.stdout.lower(),
                      (finished.stdout or "").strip()[-400:]):
             failures.append("CLI completion note")
+        if not check("CLI report says which mode was used",
+                     "Mode used: Basic mode." in finished.stdout,
+                     (finished.stdout or "").strip()[-300:]):
+            failures.append("CLI mode report")
         stock_cli = subprocess.run(
             [sys.executable, str(ROOT / "bin" / "sitegrab"),
              url + "completion.html", "-d", "0", "-q", "--no-sitemap",
@@ -4438,7 +4281,7 @@ def main():
             "mode": "command", "folder": str(command_site), "port": "0",
             "start": "", "spa": "no", "read_only": "no", "cookies": "",
             "target": "", "file": "",
-            "command": "%s -m http.server {port} --bind 127.0.0.1" % sys.executable,
+            "command": "%s -u -m http.server {port} --bind 127.0.0.1" % sys.executable,
         })
         if not check("server profile is saved as plain text",
                      saved_command["file"].endswith(".server")
@@ -4468,6 +4311,14 @@ def main():
             profile_manager.stop(saved_command["file"])
         if not check("game server stops", profile_manager.running == {}):
             failures.append("game server stop")
+        stopped_command = next(
+            (item for item in profile_manager.status().get("servers") or []
+             if item.get("file") == saved_command["file"]), {})
+        if not check("stopped command server keeps its log",
+                     stopped_command.get("status") == "Stopped"
+                     and "Serving HTTP" in str(stopped_command.get("log") or ""),
+                     repr(stopped_command.get("log"))[:200]):
+            failures.append("stopped command log")
         profile_manager.delete(saved_command["file"])
 
         warn_manager = servers_module.ServerManager(str(tmp / "warn-profiles"))
@@ -5142,13 +4993,117 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
         ui_starter.mkdir()
         (ui_starter / "index.html").write_text("<h1>Starter home</h1>\n",
                                                 encoding="utf-8")
-        ui_app = webui_module.App(str(tmp / "ui-downloads"))
+        ui_app = webui_module.App(str(tmp / "ui-downloads"), "",
+                                  settings_path=str(tmp / "ui-preferences.json"))
         ui_app.servers = servers_module.ServerManager(str(tmp / "ui-profiles"))
         ui_page = ui_app.page()
         if not check("page has the Local servers panel and AI options",
                      "Local servers" in ui_page and "AI fill (optional)" in ui_page
                      and "server-folder" in ui_page):
             failures.append("server panel page")
+        main_at = ui_page.find('<main id="main" tabindex="-1">')
+        main_end = ui_page.find("</main>", main_at) if main_at >= 0 else -1
+        header_at = ui_page.find("<header class=\"head\">")
+        footer_at = ui_page.find("<footer>")
+        if not check("page has main landmark and skip link",
+                     header_at >= 0 and main_at > header_at
+                     and 0 <= main_end < footer_at
+                     and '<a class="skip-link" href="#main">Skip to main content</a>' in ui_page
+                     and '<div class="logo" aria-hidden="true">↓</div>' in ui_page
+                     and '<main id="main" tabindex="-1">' in ui_page):
+            failures.append("page main landmark")
+        if not check("page has visible keyboard focus styles",
+                     ":focus-visible{outline:3px solid var(--accent);outline-offset:2px}" in ui_page
+                     and "summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--muted);outline:none}" not in ui_page
+                     and "outline:2px solid var(--accent);outline-offset:1px" in ui_page
+                     and "::placeholder{color:var(--muted);opacity:1}" in ui_page):
+            failures.append("page keyboard focus styles")
+        if not check("Saved sites shows a retry message on load failure",
+                     'id="recent-error"' in ui_page
+                     and 'role="alert"' in ui_page
+                     and 'id="recent-error-text"' in ui_page
+                     and 'id="recent-retry"' in ui_page
+                     and '>Retry<' in ui_page
+                     and "Saved sites could not load" in ui_page
+                     and "then press Retry." in ui_page
+                     and 'addEventListener("click", loadRecent)' in ui_page
+                     and "the list is not important" not in ui_page
+                     and 'open.setAttribute("aria-label", "Open " + site.name)' in ui_page
+                     and 'folder.setAttribute("aria-label", "Show folder for " + site.name)' in ui_page
+                     and 'remove.setAttribute("aria-label", "Delete " + site.name)' in ui_page
+                     and "itemLabel" in ui_page):
+            failures.append("page recent retry and labels")
+        def contrast_ratio(first, second):
+            def luminance(value):
+                text = value.lstrip("#")
+                rgb = [int(text[pos:pos + 2], 16) / 255.0 for pos in (0, 2, 4)]
+                linear = [item / 12.92 if item <= 0.03928
+                          else ((item + 0.055) / 1.055) ** 2.4 for item in rgb]
+                return (0.2126 * linear[0] + 0.7152 * linear[1]
+                        + 0.0722 * linear[2])
+            light, dark = luminance(first), luminance(second)
+            return (max(light, dark) + 0.05) / (min(light, dark) + 0.05)
+        if not check("page contrast cases pass manual check",
+                     "--accent:#0066cc;--primary-bg:#0066cc;--primary-hover:#005bb8" in ui_page
+                     and "--accent:#0a84ff;--primary-bg:#0066cc;--primary-hover:#005bb8" in ui_page
+                     and "--ok:#1a7f37" in ui_page
+                     and "linear-gradient(160deg,#0066cc,#004a99)" in ui_page
+                     and ".primary{background:var(--primary-bg);color:#fff;font-weight:600}" in ui_page
+                     and ".primary:hover{background:var(--primary-hover)}" in ui_page
+                     and "}.primary{" not in ui_page
+                     and contrast_ratio("#ffffff", "#0066cc") >= 4.5
+                     and contrast_ratio("#ffffff", "#004a99") >= 4.5
+                     and contrast_ratio("#ffffff", "#005bb8") >= 4.5
+                     and contrast_ratio("#1a7f37", "#ffffff") >= 4.5
+                     and contrast_ratio("#1a7f37", "#f5f5f7") >= 4.5):
+            failures.append("page contrast cases")
+        advanced_at = ui_page.find('id="server-advanced"')
+        advanced_end = (ui_page.find("</details>", advanced_at)
+                        if advanced_at >= 0 else -1)
+        advanced_part = (ui_page[advanced_at:advanced_end]
+                         if 0 <= advanced_at < advanced_end else "")
+        basic_part = ui_page[:advanced_at] if advanced_at >= 0 else ""
+        advanced_fields = (
+            'id="server-template"', 'id="server-template-desc"',
+            'id="server-start-row"', 'id="server-starter"',
+            'id="server-port-row"', 'id="server-target-row"',
+            'id="server-cookies-row"', 'id="server-command-row"',
+            'id="server-code-note"', 'id="server-spa-row"',
+            'id="server-readonly-row"',
+        )
+        if not check("server form uses simple defaults and Advanced fields",
+                     "Open uses saved local files by default" in ui_page
+                     and "Nothing starts by itself" in ui_page
+                     and 'id="server-name"' in basic_part
+                     and 'id="server-folder"' in basic_part
+                     and 'id="server-template"' not in basic_part
+                     and 'id="server-port-row"' not in basic_part
+                     and 'id="server-start-row"' not in basic_part
+                     and 'id="server-advanced"' in ui_page
+                     and all(field in advanced_part for field in advanced_fields)
+                     and "function resetServerForm" in ui_page
+                     and 'const DEFAULT_SERVER_TEMPLATE = "files"' in ui_page
+                     and 'const defaultTemplate = serverTemplates[DEFAULT_SERVER_TEMPLATE]' in ui_page
+                     and '$("server-advanced").open = false' in ui_page
+                     and 'const simple = templateId === "files"' in ui_page
+                     and 'if (!$("server-file").value) await checkFolder();' in ui_page
+                     and '$("server-folder").addEventListener("change"' in ui_page):
+            failures.append("server beginner form")
+        if not check("server status and restart wording is plain",
+                     "Running on this Mac" in ui_page
+                     and "Stopped" in ui_page
+                     and 'state.textContent = item.status;' in ui_page
+                     and "stop it and start it again to use the new settings" in ui_page
+                     and "This server is running on this Mac. Stop it and start it again" in ui_page
+                     and "Stop it and start it again to use the new settings." in ui_page
+                     and "The server is running on this Mac." in ui_page
+                     and "connectionRunning" in ui_page
+                     and 'summary.textContent = "Advanced"' in ui_page
+                     and 'logBox.className = "server-log-details"' in ui_page
+                     and 'logLabel.textContent = "Log"' in ui_page
+                     and '$("server-save").disabled = true;' in ui_page
+                     and 'if ($("server-folder").value.trim() !== folder) return;' in ui_page):
+            failures.append("server status wording")
         if not check("page Custom code is ready with its limits note",
                      "Custom code is a later phase" not in ui_page
                      and "Not ready" not in ui_page
@@ -5195,6 +5150,10 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                      and "payload.site = settingsSite.name" in ui_page
                      and 'id="server-site-choice"' in ui_page
                      and "/api/servers/select" in ui_page
+                     and "siteProfileChoices.length < 2" in ui_page
+                     and "Choose a server profile" in ui_page
+                     and "Several server profiles use the folder of" in ui_page
+                     and "Choose server" in ui_page
                      and "savedSite.linked" in ui_page
                      and "Server: " in ui_page
                      and 'id="server-connection-row"' in ui_page
@@ -5267,6 +5226,13 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                      and "Scroll each page in Chrome" in readme_text
                      and "--render-scroll" in readme_text):
             failures.append("scroll option docs")
+        if not check("page and README report the mode used after a download",
+                     "Mode used: " in ui_page
+                     and "result.render_mode_label" in ui_page
+                     and 'result.render_mode === "chrome"' not in ui_page
+                     and "Mode used: Chrome" in readme_text
+                     and "Mode used: Basic mode" in readme_text):
+            failures.append("mode used wording")
         if not check("page end report shows skipped count and reason",
                      "function skipReport(result)" in ui_page
                      and 'typeof result.skip_report === "string"' in ui_page
@@ -5301,6 +5267,126 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                      and "Finding pages…" in ui_page
                      and "links and sitemaps" in ui_page):
             failures.append("page picker markup")
+        if not check("page has the focused home screen and grouped download options",
+                     '<h2 id="home-title">Save a website</h2>' in ui_page
+                     and 'placeholder="Enter website address"' in ui_page
+                     and '>Find pages</button>' in ui_page
+                     and "Find pages tells SiteGrab" in ui_page
+                     and "Save to:" in ui_page
+                     and '>Change</button>' in ui_page
+                     and '<summary>More download options</summary>' in ui_page
+                     and "<h3>Pages</h3>" in ui_page
+                     and "<h3>Content</h3>" in ui_page
+                     and "<h3>Advanced</h3>" in ui_page
+                     and "request speed" in ui_page):
+            failures.append("home screen redesign")
+        if not check("page has the clear page-selection screen",
+                     '<h2 id="picker-title">Choose what to save</h2>' in ui_page
+                     and 'id="picker-search"' in ui_page
+                     and 'placeholder="Search pages..."' in ui_page
+                     and 'id="picker-all"' in ui_page
+                     and "> All pages</label>" in ui_page
+                     and 'id="picker-selected"' in ui_page
+                     and 'id="picker-estimate"' in ui_page
+                     and "Estimated pages to save:" in ui_page
+                     and "Images and styles used by selected pages are included." in ui_page
+                     and 'id="picker-cancel"' in ui_page
+                     and '>Back</button>' in ui_page
+                     and "function filterPicker()" in ui_page
+                     and "Keep the selected pages visible" not in ui_page
+                     and "choose what to save" in ui_page.lower()):
+            failures.append("picker screen redesign")
+        if not check("page has the compact progress card and queue positions",
+                     '<h2 id="job-title" class="job-title">Download progress</h2>' in ui_page
+                     and 'id="job-stage"' in ui_page
+                     and 'id="job-elapsed"' in ui_page
+                     and 'id="job-activity"' in ui_page
+                     and 'id="log-details"' in ui_page
+                     and '<summary>Details</summary>' in ui_page
+                     and "Finding pages" in ui_page and "Downloading" in ui_page
+                     and "Preparing the copy" in ui_page
+                     and "Current stage" in ui_page
+                     and "Elapsed time" in ui_page
+                     and 'id="job-activity"' in ui_page
+                     and ("Current activity" in ui_page or "activity" in ui_page)
+                     and "Position " in ui_page and '" of "' in ui_page
+                     and "removeQueued(item.id)" in ui_page):
+            failures.append("progress card redesign")
+        if not check("Saved sites is a library with search, sort and More actions",
+                     '<h2 id="recent-title">Saved sites</h2>' in ui_page
+                     and 'id="library-search"' in ui_page
+                     and 'id="library-sort"' in ui_page
+                     and '<option value="modified">Last updated</option>' in ui_page
+                     and '<option value="name">Name</option>' in ui_page
+                     and '<option value="size">Size</option>' in ui_page
+                     and 'site.textContent = "Last updated: "' not in ui_page
+                     and "date.textContent = \"Last updated: \" + fmtDateShort(site.modified)" in ui_page
+                     and 'open.textContent = "Open"' in ui_page
+                     and 'settings.textContent = "Settings"' in ui_page
+                     and 'update.textContent = "Update"' in ui_page
+                     and 'moreSummary.textContent = "More"' in ui_page
+                     and 'folder.textContent = "Show folder"' in ui_page
+                     and 'remove.textContent = "Delete"' in ui_page
+                     and "function renderLibrary()" in ui_page
+                     and "library-sort" in ui_page
+                     and "function updateSite(site)" in ui_page
+                     and '"/api/recent/update"' in ui_page):
+            failures.append("saved sites library")
+        if not check("site settings has Overview, Opening, Connection, Next update and Advanced",
+                     '<h3 id="site-overview-title">Overview</h3>' in ui_page
+                     and 'id="site-url"' in ui_page and 'id="site-folder-view"' in ui_page
+                     and 'id="site-size"' in ui_page and 'id="site-updated"' in ui_page
+                     and 'id="site-start-view"' in ui_page
+                     and '<h3 id="site-opening-title">Opening</h3>' in ui_page
+                     and 'id="site-start-choice"' in ui_page
+                     and 'id="site-server-status"' in ui_page
+                     and 'id="site-open"' in ui_page
+                     and 'id="site-start-server"' in ui_page
+                     and 'id="site-stop-server"' in ui_page
+                     and '<h3 id="site-connection-title">Connection</h3>' in ui_page
+                     and "Use saved files" in ui_page
+                     and "Fill missing files from the live site" in ui_page
+                     and '<h3 id="site-update-title">Next update</h3>' in ui_page
+                     and "Used for the next update." in ui_page
+                     and 'id="site-update-depth"' in ui_page
+                     and 'id="site-update-selected"' in ui_page
+                     and 'id="site-update-render"' in ui_page
+                     and 'id="site-update-save"' in ui_page
+                     and 'id="site-server-config"' in ui_page
+                     and "/api/recent/update-settings" in ui_page
+                     and "/api/recent/start" in ui_page
+                     and "Selected server configuration: " in ui_page):
+            failures.append("site settings redesign")
+        if not check("app settings covers defaults, appearance, browser, profiles and restore",
+                     '<h2 id="settings-title">App settings</h2>' in ui_page
+                     and 'id="settings-folder"' in ui_page
+                     and 'id="settings-depth"' in ui_page and 'id="settings-pages"' in ui_page
+                     and 'id="settings-threads"' in ui_page and 'id="settings-wait"' in ui_page
+                     and 'id="settings-overwrite"' in ui_page and 'id="settings-sitemap"' in ui_page
+                     and 'id="settings-ignore-robots"' in ui_page and 'id="settings-cookies"' in ui_page
+                     and 'id="settings-user-agent"' in ui_page and 'id="settings-include"' in ui_page
+                     and 'id="settings-exclude"' in ui_page
+                     and 'id="settings-theme"' in ui_page and 'id="settings-text-size"' in ui_page
+                     and 'id="settings-browser"' in ui_page and 'id="settings-chrome"' in ui_page
+                     and 'id="settings-profiles"' in ui_page
+                     and 'id="restore-defaults"' in ui_page
+                     and "Restore defaults resets the default download folder, download options, appearance, text size, default browser and Chrome location." in ui_page
+                     and "Saved sites and server profiles do not change." in ui_page
+                     and "/api/preferences" in ui_page
+                     and "function loadPreferences" in ui_page
+                     and "function applyAppearance" in ui_page
+                     and "data-text-size" in ui_page
+                     and "Manage standalone server profiles" in ui_page):
+            failures.append("app settings redesign")
+        if not check("page layout adapts to narrow windows without hiding actions",
+                     "@media (max-width:720px)" in ui_page
+                     and "@media (max-width:560px)" in ui_page
+                     and ".site-actions{display:flex" in ui_page
+                     and ".site-actions{width:100%" in ui_page
+                     and ".more-actions{display:flex" in ui_page
+                     and "html[data-theme=\"dark\"]" in ui_page
+                     and "html[data-theme=\"light\"]" in ui_page):
+            failures.append("responsive and theme layout")
         ui_server = ThreadingHTTPServer(("127.0.0.1", 0),
                                         webui_module.make_handler(ui_app))
         ui_server.daemon_threads = True
@@ -5902,6 +5988,293 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                          and not idle_after.get("queue"),
                          repr(idle_after)[:240]):
                 failures.append("queue start")
+            feature_url = "https://feature.example/"
+            feature_root = tmp / "ui-downloads"
+            feature_site = feature_root / "feature-site"
+            (feature_site / "about").mkdir(parents=True, exist_ok=True)
+            (feature_site / "index.html").write_text("<h1>Feature home</h1>\n",
+                                                      encoding="utf-8")
+            (feature_site / "about" / "index.html").write_text(
+                "<h1>Feature about</h1>\n", encoding="utf-8")
+            (feature_site / ".sitegrab").write_text(json.dumps({
+                "url": feature_url, "start": "index.html", "paths": {},
+            }), encoding="utf-8")
+            status, ui_recent_features = ui_call("/api/recent")
+            feature_entry = next((item for item in ui_recent_features.get("sites") or []
+                                  if item.get("name") == "feature-site"), {})
+            if not check("saved site details include address, start choices and update defaults",
+                         status == 200
+                         and feature_entry.get("url") == feature_url
+                         and feature_entry.get("start") == "index.html"
+                         and feature_entry.get("start_choices")
+                         == ["index.html", "about/index.html"]
+                         and (feature_entry.get("update") or {}).get("depth") == 5
+                         and (feature_entry.get("update") or {}).get("pages") == 500
+                         and (feature_entry.get("update") or {}).get("selected_pages") == [],
+                         repr(feature_entry)[:260]):
+                failures.append("saved site details")
+            status, ui_start_choice = ui_call("/api/recent/start", {
+                "name": "feature-site", "start": "about/index.html",
+            })
+            feature_after_start = next(
+                (item for item in ui_call("/api/recent")[1].get("sites") or []
+                 if item.get("name") == "feature-site"), {})
+            if not check("saved site start page choice is saved and used by Open",
+                         status == 200
+                         and (ui_start_choice.get("site") or {}).get("start") == "about/index.html"
+                         and feature_after_start.get("start") == "about/index.html"
+                         and str(feature_after_start.get("start_file") or "").endswith(
+                             "about/index.html")
+                         and json.loads((feature_site / ".sitegrab").read_text(
+                             encoding="utf-8")).get("preferred_start") == "about/index.html",
+                         repr((ui_start_choice, feature_after_start))[:240]):
+                failures.append("saved site start")
+            status_bad_start, _bad_start = ui_call("/api/recent/start", {
+                "name": "feature-site", "start": "../outside.html",
+            })
+            status_missing_start, _missing_start = ui_call("/api/recent/start", {
+                "name": "feature-site", "start": "missing.html",
+            })
+            if not check("saved site start page rejects unsafe or missing pages",
+                         status_bad_start == 400 and status_missing_start == 400,
+                         "%s %s" % (status_bad_start, status_missing_start)):
+                failures.append("saved site start validation")
+            update_payload = {
+                "name": "feature-site",
+                "update": {"depth": 2, "pages": 12, "render_js": True,
+                           "render_scroll": False, "include": "", "exclude": "",
+                           "selected_pages": [feature_url + "about/"]},
+            }
+            status, ui_saved_update = ui_call("/api/recent/update-settings",
+                                              update_payload)
+            feature_marker = json.loads((feature_site / ".sitegrab").read_text(
+                encoding="utf-8"))
+            feature_after_update = next(
+                (item for item in ui_call("/api/recent")[1].get("sites") or []
+                 if item.get("name") == "feature-site"), {})
+            if not check("next update settings are saved on the saved site",
+                         status == 200
+                         and (ui_saved_update.get("update") or {}).get("depth") == 2
+                         and (ui_saved_update.get("update") or {}).get("pages") == 12
+                         and (ui_saved_update.get("update") or {}).get("selected_pages")
+                         == [feature_url + "about/"]
+                         and feature_marker.get("update", {}).get("depth") == 2
+                         and (feature_after_update.get("update") or {}).get("pages") == 12
+                         and (feature_after_update.get("update") or {}).get("selected_pages")
+                         == [feature_url + "about/"],
+                         repr((ui_saved_update, feature_after_update))[:260]):
+                failures.append("next update settings")
+            status_bad_update, _bad_update = ui_call(
+                "/api/recent/update-settings",
+                {"name": "feature-site", "update": {"include": "["}})
+            status_bad_page, _bad_page = ui_call(
+                "/api/recent/update-settings",
+                {"name": "feature-site", "update": {
+                    "selected_pages": ["https://other.example/page"]}})
+            if not check("next update settings reject bad filters and other sites",
+                         status_bad_update == 400 and status_bad_page == 400,
+                         "%s %s" % (status_bad_update, status_bad_page)):
+                failures.append("next update validation")
+            update_calls = []
+            real_add_to_queue = ui_app.add_to_queue
+            ui_app.add_to_queue = (
+                lambda payload: update_calls.append(payload)
+                or {"ok": True, "id": 77, "url": payload.get("url"), "started": True})
+            try:
+                status, ui_update_now = ui_call("/api/recent/update",
+                                                {"name": "feature-site"})
+            finally:
+                ui_app.add_to_queue = real_add_to_queue
+            if not check("saved site Update uses the next update settings",
+                         status == 200
+                         and ui_update_now.get("started") is True
+                         and len(update_calls) == 1
+                         and update_calls[0].get("url") == feature_url
+                         and update_calls[0].get("depth") == 2
+                         and update_calls[0].get("pages") == 12
+                         and update_calls[0].get("render_js") is True
+                         and update_calls[0].get("selected_pages") == [feature_url + "about/"],
+                         repr((ui_update_now, update_calls))[:260]):
+                failures.append("saved site update dispatch")
+            kept_settings = paths_module.marker_settings(feature_marker)
+            if not check("site markers keep next update settings and start choice",
+                         (kept_settings.get("update") or {}).get("depth") == 2
+                         and kept_settings.get("preferred_start") == "about/index.html"
+                         and kept_settings.get("update", {}).get("selected_pages")
+                         == [feature_url + "about/"],
+                         repr(kept_settings)[:220]):
+                failures.append("marker settings keep")
+            status, ui_feature_profile = ui_call("/api/servers/save", {
+                "name": "Feature server", "template": "files", "mode": "files",
+                "folder": str(feature_site), "port": "0", "start": "about/index.html",
+                "spa": "no", "read_only": "no", "cookies": "", "target": "",
+                "command": "", "file": "", "site": "feature-site",
+            })
+            feature_profile_file = (ui_feature_profile.get("saved") or {}).get("file") or ""
+            status, ui_profile_start = ui_call("/api/recent/start", {
+                "name": "feature-site", "start": "index.html",
+            })
+            profile_after_start = next(
+                (item for item in ui_call("/api/servers")[1].get("servers") or []
+                 if item.get("file") == feature_profile_file), {})
+            recent_after_profile_start = next(
+                (item for item in ui_call("/api/recent")[1].get("sites") or []
+                 if item.get("name") == "feature-site"), {})
+            feature_marker_after_start = json.loads((feature_site / ".sitegrab").read_text(
+                encoding="utf-8"))
+            if not check("Opening start page and linked server profile use one start page",
+                         status == 200 and bool(feature_profile_file)
+                         and (ui_feature_profile.get("site") or {}).get("start")
+                         == "about/index.html"
+                         and profile_after_start.get("start") == "index.html"
+                         and recent_after_profile_start.get("start") == "index.html"
+                         and str(recent_after_profile_start.get("start_file") or "").endswith(
+                             "index.html")
+                         and feature_marker_after_start.get("preferred_start") == "index.html",
+                         repr((ui_profile_start, profile_after_start,
+                               recent_after_profile_start))[:280]):
+                failures.append("linked start page sync")
+            # A legacy profile start page stays the one start page until changed.
+            legacy_marker = json.loads((feature_site / ".sitegrab").read_text(
+                encoding="utf-8"))
+            legacy_marker["start"] = "about/index.html"
+            legacy_marker.pop("preferred_start", None)
+            (feature_site / ".sitegrab").write_text(json.dumps(legacy_marker),
+                                                    encoding="utf-8")
+            legacy_site = next(
+                (item for item in ui_call("/api/recent")[1].get("sites") or []
+                 if item.get("name") == "feature-site"), {})
+            if not check("linked server start page wins for an older saved site",
+                         legacy_site.get("start") == "index.html"
+                         and str(legacy_site.get("start_file") or "").endswith("index.html"),
+                         repr(legacy_site)[:240]):
+                failures.append("legacy linked start")
+            ui_call("/api/servers/delete", {"file": feature_profile_file})
+            # The built-in viewer reports and stops from Opening when no profile is linked.
+            viewer_site = feature_root / "viewer-site"
+            viewer_site.mkdir(exist_ok=True)
+            (viewer_site / "index.html").write_text("<h1>Viewer</h1>\n",
+                                                    encoding="utf-8")
+            (viewer_site / ".sitegrab").write_text(json.dumps({
+                "url": "https://viewer.example/", "start": "index.html", "paths": {},
+            }), encoding="utf-8")
+            real_ui_open_url = webui_module.open_url
+            webui_module.open_url = lambda url: True
+            try:
+                status, ui_viewer_open = ui_call("/api/open", {
+                    "target": "site-path", "path": str(viewer_site),
+                    "start": str(viewer_site / "index.html"), "relay": False,
+                })
+                viewer_recent = next(
+                    (item for item in ui_call("/api/recent")[1].get("sites") or []
+                     if item.get("name") == "viewer-site"), {})
+                stop_status, ui_viewer_stopped = ui_call(
+                    "/api/recent/stop-viewer", {"name": "viewer-site"})
+                viewer_recent_stopped = next(
+                    (item for item in ui_call("/api/recent")[1].get("sites") or []
+                     if item.get("name") == "viewer-site"), {})
+            finally:
+                webui_module.open_url = real_ui_open_url
+            if not check("built-in viewer shows as running and can be stopped from Opening",
+                         status == 200 and ui_viewer_open.get("ok") is True
+                         and viewer_recent.get("viewer_running") is True
+                         and stop_status == 200
+                         and ui_viewer_stopped.get("stopped") == 1
+                         and viewer_recent_stopped.get("viewer_running") is False,
+                         repr((ui_viewer_open, viewer_recent,
+                               ui_viewer_stopped))[:280]):
+                failures.append("built-in viewer status")
+            status, prefs_initial = ui_call("/api/preferences")
+            default_prefs = prefs_initial.get("preferences") or {}
+            if not check("app preferences start with safe defaults",
+                         status == 200
+                         and default_prefs.get("appearance") == {"theme": "system", "text_size": "medium"}
+                         and default_prefs.get("default_browser") == "system"
+                         and default_prefs.get("chrome_path") == ""
+                         and (default_prefs.get("download_options") or {}).get("depth") == 5
+                         and prefs_initial.get("folder") == ui_app.out_root,
+                         repr(prefs_initial)[:260]):
+                failures.append("app preferences defaults")
+            prefs_folder = tmp / "ui-prefs-folder"
+            prefs_folder.mkdir()
+            chrome_pref = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            status, prefs_saved = ui_call("/api/preferences", {
+                "download_options": {"depth": 7, "pages": 40, "threads": 5,
+                                     "wait": 0.5, "render_js": False,
+                                     "render_scroll": True, "external": True,
+                                     "overwrite": True, "sitemap": False,
+                                     "ignore_robots": True,
+                                     "cookies": "/tmp/cookies.json",
+                                     "user_agent": "SiteGrab Test",
+                                     "include": "/docs/", "exclude": "/tag/"},
+                "appearance": {"theme": "dark", "text_size": "large"},
+                "default_browser": "chrome",
+                "chrome_path": chrome_pref,
+                "default_folder": str(prefs_folder),
+            })
+            saved_prefs = prefs_saved.get("preferences") or {}
+            prefs_file = preferences_module.load(str(tmp / "ui-preferences.json"))
+            saved_options = saved_prefs.get("download_options") or {}
+            live_copy_calls = []
+            real_readonly_copy = webui_module.livecopy.save_readonly_copy
+            webui_module.livecopy.save_readonly_copy = (
+                lambda target, out_root, cookies_file="", **kwargs:
+                live_copy_calls.append((target, out_root, cookies_file, kwargs))
+                or {"ok": True})
+            browser_calls = []
+            real_find_browser = webui_module.render.find_browser
+            webui_module.render.find_browser = (
+                lambda explicit="": browser_calls.append(explicit) or "")
+            try:
+                ui_app.save_live_copy({"target": "https://example.com/"})
+                ui_app._job_parts({"url": "https://example.com/", "render_js": True})
+            finally:
+                webui_module.livecopy.save_readonly_copy = real_readonly_copy
+                webui_module.render.find_browser = real_find_browser
+            if not check("app preferences save and apply shared defaults",
+                         status == 200
+                         and saved_options.get("depth") == 7
+                         and saved_options.get("pages") == 40
+                         and saved_options.get("threads") == 5
+                         and saved_options.get("wait") == 0.5
+                         and saved_options.get("render_js") is False
+                         and saved_options.get("render_scroll") is False
+                         and saved_options.get("external") is True
+                         and saved_options.get("overwrite") is True
+                         and saved_options.get("sitemap") is False
+                         and saved_options.get("ignore_robots") is True
+                         and saved_options.get("cookies") == "/tmp/cookies.json"
+                         and saved_options.get("user_agent") == "SiteGrab Test"
+                         and saved_options.get("include") == "/docs/"
+                         and saved_options.get("exclude") == "/tag/"
+                         and (saved_prefs.get("appearance") or {}).get("theme") == "dark"
+                         and (saved_prefs.get("appearance") or {}).get("text_size") == "large"
+                         and saved_prefs.get("default_browser") == "chrome"
+                         and saved_prefs.get("chrome_path") == chrome_pref
+                         and Path(prefs_saved.get("folder") or "") == prefs_folder
+                         and Path(ui_app.out_root) == prefs_folder
+                         and prefs_file.get("appearance", {}).get("text_size") == "large",
+                         repr(prefs_saved)[:280]):
+                failures.append("app preferences save")
+            if not check("saved Chrome location is used for rendering and live copy",
+                         len(live_copy_calls) == 1
+                         and live_copy_calls[0][3].get("browser") == chrome_pref
+                         and browser_calls == [chrome_pref]
+                         and "saved Chrome location" in ui_app.render_note,
+                         repr((live_copy_calls, browser_calls, ui_app.render_note))[:280]):
+                failures.append("Chrome location preference")
+            status, prefs_reset = ui_call("/api/preferences", {"reset": True})
+            reset_prefs = prefs_reset.get("preferences") or {}
+            if not check("Restore defaults resets app preferences but keeps sites and servers",
+                         status == 200
+                         and reset_prefs.get("appearance") == {"theme": "system", "text_size": "medium"}
+                         and reset_prefs.get("default_browser") == "system"
+                         and reset_prefs.get("chrome_path") == ""
+                         and (reset_prefs.get("download_options") or {}).get("depth") == 5
+                         and Path(prefs_reset.get("folder") or "") == feature_root
+                         and feature_site.is_dir(),
+                         repr(prefs_reset)[:260]):
+                failures.append("app preferences reset")
             status, ui_saved = ui_call("/api/servers/save", {
                 "name": "UI server", "template": "files", "mode": "files",
                 "folder": str(ui_site), "port": "0", "start": "index.html",
@@ -6005,6 +6378,7 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
         if not check("Open uses the server profile linked to the saved site",
                      link_open.get("server") == link_file
                      and running.get("running") is True
+                     and running.get("status") == "Running on this Mac"
                      and len(opened_urls) >= 2
                      and opened_urls[0] == link_open.get("url")
                      and opened_urls[0].startswith("http://127.0.0.1:")
@@ -6170,11 +6544,15 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
             "command": "", "file": "",
         })
         link_listing = link_app.servers_status().get("servers") or []
+        standalone_item = next(
+            (item for item in link_listing
+             if item.get("file") == (standalone_saved.get("saved") or {}).get("file")), {})
         link_recent_names = [item.get("name") for item in link_app.recent().get("sites") or []]
         if not check("Standalone profiles stay accessible and separate from saved sites",
                      any(item.get("file") == (standalone_saved.get("saved") or {}).get("file")
                          and item.get("folder") == str(standalone_dir)
                          for item in link_listing)
+                     and standalone_item.get("status") == "Stopped"
                      and "standalone-game" not in link_recent_names
                      and "shop" in link_recent_names
                      and link_app.servers.profile_for_folder(
@@ -6197,306 +6575,229 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                      repr(mismatch.get("site"))[:200]):
             failures.append("site settings folder mismatch")
 
-        print("\nChrome render default")
-        captured = {}
-        real_crawler = webui_module.Crawler
-        real_find_browser = webui_module.render.find_browser
-
-        class FakeCrawler:
-            def __init__(self, target, options, on_event=None):
-                captured["render_js"] = options.render_js
-                captured["render_scroll"] = options.render_scroll
-
-            def run(self):
-                return engine_module.Result(site_dir="", start_file="", site_key="")
-
-        webui_module.Crawler = FakeCrawler
-        webui_module.render.find_browser = lambda explicit="": "/chrome"
+        print("\nSettings survive updates")
+        link_app.set_site_connection({"name": "shop", "connection": "relay"})
+        restart_app = webui_module.App(str(link_root))
+        restart_app.servers = servers_module.ServerManager(
+            str(tmp / "site-settings-profiles"))
+        restart_sites = {item.get("name"): item
+                         for item in restart_app.recent().get("sites") or []}
+        restart_shop = restart_sites.get("shop") or {}
+        opened_restart = []
+        servers_module.open_url = lambda url: opened_restart.append(url) or True
         try:
-            default_app = webui_module.App(str(tmp / "render-default"))
-            default_app.start_job({"url": "https://example.com/"})
-            default_app.thread.join(timeout=10)
-            default_on = captured.get("render_js")
-            default_scroll = captured.get("render_scroll")
-            scroll_app = webui_module.App(str(tmp / "render-scroll"))
-            scroll_app.start_job({"url": "https://example.com/",
-                                  "render_scroll": True})
-            scroll_app.thread.join(timeout=10)
-            scroll_on = captured.get("render_js")
-            scroll_flag = captured.get("render_scroll")
-            off_app = webui_module.App(str(tmp / "render-off"))
-            off_app.start_job({"url": "https://example.com/",
-                               "render_js": False, "render_scroll": True})
-            off_app.thread.join(timeout=10)
-            off_on = captured.get("render_js")
-            off_scroll = captured.get("render_scroll")
-            webui_module.render.find_browser = lambda explicit="": ""
-            fallback_app = webui_module.App(str(tmp / "render-fallback"))
-            fallback_app.start_job({"url": "https://example.com/",
-                                    "render_scroll": True})
-            fallback_app.thread.join(timeout=10)
-            fallback_on = captured.get("render_js")
-            fallback_scroll = captured.get("render_scroll")
-            fallback_logs = " ".join(str(item.get("message", ""))
-                                     for item in fallback_app.log)
+            restart_open = restart_app.open_target({
+                "target": "site-path", "path": str(link_site),
+                "start": str(link_site / "index.html"),
+            })
+            restart_running = (restart_app.servers.running.get(link_file) or {}).get("relay")
         finally:
-            webui_module.Crawler = real_crawler
-            webui_module.render.find_browser = real_find_browser
-        if not check("Chrome render is on by default in the app",
-                     default_on is True, repr(default_on)):
-            failures.append("render default on")
-        if not check("scroll option is off by default in the app",
-                     default_scroll is False, repr(default_scroll)):
-            failures.append("scroll default off")
-        if not check("scroll option passes to the crawler with Chrome render",
-                     scroll_on is True and scroll_flag is True,
-                     "render=%r scroll=%r" % (scroll_on, scroll_flag)):
-            failures.append("scroll option handoff")
-        if not check("Chrome render tick can be cleared",
-                     off_on is False and off_scroll is False,
-                     "render=%r scroll=%r" % (off_on, off_scroll)):
-            failures.append("render explicit off")
-        if not check("missing Chrome falls back with a warning",
-                     fallback_on is False and fallback_scroll is False
-                     and "Chrome was not found" in fallback_logs,
-                     repr(fallback_logs[-160:])):
-            failures.append("render missing chrome")
+            servers_module.open_url = real_server_open
+            restart_app.close_viewers()
+        if not check("Settings survive an app restart",
+                     restart_shop.get("connection") == "relay"
+                     and restart_shop.get("server_file") == link_file
+                     and restart_shop.get("server_name") == "Shop edited"
+                     and restart_open.get("server") == link_file
+                     and restart_running is True,
+                     repr((restart_shop, restart_open, restart_running))[:240]):
+            failures.append("settings restart")
+
+        update_root = tmp / "settings-update-root"
+        update_result, _ = crawl(url + "about/", update_root, 0, sitemap=False)
+        update_site = Path(update_result.site_dir)
+        update_rel = Path(update_result.start_file).relative_to(update_site).as_posix()
+        update_app = webui_module.App(str(update_root))
+        update_app.servers = servers_module.ServerManager(
+            str(tmp / "settings-update-profiles"))
+        update_saved = update_app.save_server({
+            "name": "Update shop", "template": "files", "mode": "files",
+            "folder": str(update_site), "port": "0", "start": update_rel,
+            "spa": "no", "read_only": "no", "cookies": "", "target": "",
+            "command": "", "file": "", "site": update_site.name,
+        })
+        update_file = (update_saved.get("saved") or {}).get("file") or ""
+        update_app.set_site_connection({"name": update_site.name,
+                                        "connection": "relay"})
+        crawl(url + "about/", update_root, 0, overwrite=True, sitemap=False)
+        update_marker = json.loads((update_site / ".sitegrab").read_text("utf-8"))
+        update_recent = next((item for item in update_app.recent().get("sites") or []
+                              if item.get("name") == update_site.name), {})
+        if not check("Site update keeps server and connection settings",
+                     bool(update_file)
+                     and update_marker.get("server") == update_file
+                     and update_marker.get("connection") == "relay"
+                     and update_recent.get("server_file") == update_file
+                     and update_recent.get("connection") == "relay",
+                     repr((update_marker, update_recent))[:240]):
+            failures.append("settings update marker")
+
+        move_root = tmp / "settings-move-root"
+        move_site = move_root / "moved-source"
+        move_site.mkdir(parents=True)
+        (move_site / "index.html").write_text("<h1>Move me</h1>\n", encoding="utf-8")
+        (move_site / ".sitegrab").write_text(json.dumps({
+            "url": "https://move.example/", "start": "index.html", "paths": {},
+        }), encoding="utf-8")
+        move_app = webui_module.App(str(move_root))
+        move_app.servers = servers_module.ServerManager(str(tmp / "settings-move-profiles"))
+        move_saved = move_app.save_server({
+            "name": "Moved server", "template": "files", "mode": "files",
+            "folder": str(move_site), "port": "0", "start": "index.html",
+            "spa": "no", "read_only": "no", "cookies": "", "target": "",
+            "command": "", "file": "", "site": "moved-source",
+        })
+        move_file = (move_saved.get("saved") or {}).get("file") or ""
+        move_app.set_site_connection({"name": "moved-source", "connection": "relay"})
+        moved_site = move_root / "moved-target"
+        os.rename(str(move_site), str(moved_site))
+        moved_recent = next((item for item in move_app.recent().get("sites") or []
+                             if item.get("name") == "moved-target"), {})
+        moved_profile = next((item for item in move_app.servers_status().get("servers") or []
+                              if item.get("file") == move_file), {})
+        move_urls = []
+        servers_module.open_url = lambda url: move_urls.append(url) or True
+        try:
+            moved_open = move_app.open_target({
+                "target": "site-path", "path": str(moved_site), "start": "",
+            })
+            moved_running = (move_app.servers.running.get(move_file) or {}).get("relay")
+        finally:
+            servers_module.open_url = real_server_open
+            move_app.close_viewers()
+        if not check("Settings stay linked after the saved site folder moves",
+                     bool(move_file)
+                     and moved_profile.get("folder") == str(moved_site)
+                     and moved_recent.get("server_file") == move_file
+                     and moved_recent.get("connection") == "relay"
+                     and moved_open.get("server") == move_file
+                     and moved_running is True,
+                     repr((moved_profile, moved_recent, moved_open,
+                           moved_running))[:240]):
+            failures.append("settings moved site")
+        moved_root = tmp / "settings-move-root-renamed"
+        os.rename(str(move_root), str(moved_root))
+        moved_root_app = webui_module.App(str(moved_root))
+        moved_root_app.servers = servers_module.ServerManager(
+            str(tmp / "settings-move-profiles"))
+        moved_root_site = moved_root / "moved-target"
+        moved_root_recent = next((item for item in moved_root_app.recent().get("sites") or []
+                                  if item.get("name") == "moved-target"), {})
+        moved_root_profile = next((item for item in moved_root_app.servers_status().get("servers") or []
+                                   if item.get("file") == move_file), {})
+        if not check("Settings stay linked after the download folder moves",
+                     moved_root_profile.get("folder") == str(moved_root_site)
+                     and moved_root_recent.get("server_file") == move_file
+                     and moved_root_recent.get("connection") == "relay",
+                     repr((moved_root_profile, moved_root_recent))[:240]):
+            failures.append("settings moved root")
+
+        legacy_root = tmp / "settings-legacy-root"
+        legacy_site = legacy_root / "legacy-site"
+        legacy_site.mkdir(parents=True)
+        (legacy_site / "index.html").write_text("<h1>Legacy</h1>\n", encoding="utf-8")
+        (legacy_site / ".sitegrab").write_text(json.dumps({
+            "url": "https://legacy.example/", "start": "index.html",
+            "date": "2020-01-01 00:00", "paths": {},
+        }), encoding="utf-8")
+        plain_site = legacy_root / "plain-site"
+        plain_site.mkdir()
+        (plain_site / "index.html").write_text("<h1>Plain</h1>\n", encoding="utf-8")
+        legacy_app = webui_module.App(str(legacy_root))
+        legacy_app.servers = servers_module.ServerManager(str(tmp / "settings-legacy-profiles"))
+        legacy_sites = {item.get("name"): item
+                        for item in legacy_app.recent().get("sites") or []}
+        legacy_flags = []
+        legacy_app._open_viewer = (
+            lambda site_dir, start_file="", relay=False:
+            legacy_flags.append(relay) or {"ok": True})
+        try:
+            legacy_app.open_target({"target": "site-path",
+                                    "path": str(legacy_site), "start": ""})
+            legacy_app.open_target({"target": "site-path",
+                                    "path": str(plain_site), "start": ""})
+        finally:
+            del legacy_app._open_viewer
+        if not check("Older saved sites open with saved files by default",
+                     (legacy_sites.get("legacy-site") or {}).get("connection") == "saved"
+                     and not (legacy_sites.get("legacy-site") or {}).get("server_file")
+                     and (legacy_sites.get("plain-site") or {}).get("connection") == "saved"
+                     and not (legacy_sites.get("plain-site") or {}).get("server_file")
+                     and legacy_flags == [False, False],
+                     repr((legacy_sites, legacy_flags))[:240]):
+            failures.append("settings older sites")
+
+        multi_root = tmp / "settings-multi-root"
+        multi_site = multi_root / "multi-site"
+        multi_site.mkdir(parents=True)
+        (multi_site / "index.html").write_text("<h1>Multi home</h1>\n", encoding="utf-8")
+        (multi_site / "other.html").write_text("<h1>Multi other</h1>\n", encoding="utf-8")
+        (multi_site / ".sitegrab").write_text(json.dumps({
+            "url": "https://multi.example/", "start": "index.html", "paths": {},
+        }), encoding="utf-8")
+        multi_app = webui_module.App(str(multi_root))
+        multi_manager = servers_module.ServerManager(str(tmp / "settings-multi-profiles"))
+        multi_first = multi_manager.save({
+            "name": "Multi index", "template": "files", "mode": "files",
+            "folder": str(multi_site), "port": "0", "start": "index.html",
+            "spa": "no", "read_only": "no", "cookies": "", "target": "",
+            "command": "", "file": "",
+        })
+        multi_second = multi_manager.save({
+            "name": "Multi other", "template": "files", "mode": "files",
+            "folder": str(multi_site), "port": "0", "start": "other.html",
+            "spa": "no", "read_only": "no", "cookies": "", "target": "",
+            "command": "", "file": "",
+        })
+        multi_app.servers = multi_manager
+        multi_initial = next((item for item in multi_app.recent().get("sites") or []
+                              if item.get("name") == "multi-site"), {})
+        multi_refused = ""
+        try:
+            multi_app.open_target({
+                "target": "site-path", "path": str(multi_site), "start": "",
+            })
+        except ValueError as exc:
+            multi_refused = str(exc)
+        multi_choice = multi_app.select_site_server(
+            {"site": "multi-site", "file": multi_first["file"]})
+        multi_selected = next((item for item in multi_app.recent().get("sites") or []
+                               if item.get("name") == "multi-site"), {})
+        multi_urls = []
+        servers_module.open_url = lambda url: multi_urls.append(url) or True
+        try:
+            multi_open = multi_app.open_target({
+                "target": "site-path", "path": str(multi_site), "start": "",
+            })
+        finally:
+            servers_module.open_url = real_server_open
+            multi_app.close_viewers()
+        if not check("Several existing profiles let the user choose one",
+                     not multi_initial.get("server_file")
+                     and multi_initial.get("server_ambiguous") is True
+                     and multi_initial.get("server_choices") == 2
+                     and "Several server profiles" in multi_refused
+                     and multi_choice.get("site", {}).get("server_file") == multi_first["file"]
+                     and multi_selected.get("server_file") == multi_first["file"]
+                     and multi_selected.get("server_ambiguous") is False
+                     and multi_open.get("server") == multi_first["file"]
+                     and bool(multi_urls)
+                     and multi_urls[-1].endswith("/index.html"),
+                     repr((multi_initial, multi_refused, multi_choice.get("site"),
+                           multi_selected, multi_open, multi_urls))[:240]):
+            failures.append("settings multiple profiles")
+
+        print("\nChrome render default")
+        failures.extend(render_mode_checks.run(tmp, check))
 
         print("\nMac app")
         if sys.platform == "darwin":
-            app_bundle = ROOT / "SiteGrab.app"
-            info_path = app_bundle / "Contents" / "Info.plist"
-            info = {}
-            if info_path.exists():
-                try:
-                    with open(info_path, "rb") as handle:
-                        info = plistlib.load(handle)
-                except Exception:
-                    info = {}
-            exe_path = app_bundle / "Contents" / "MacOS" / "SiteGrab"
-            icon_path = app_bundle / "Contents" / "Resources" / "AppIcon.icns"
-            packaged_root = app_bundle / "Contents" / "Resources" / "app" / "sitegrab"
-            packaged_launcher = (app_bundle / "Contents" / "Resources" / "app"
-                                 / "bin" / "sitegrab")
-            bundle_ok = (
-                info.get("CFBundleExecutable") == "SiteGrab"
-                and info.get("CFBundleIdentifier") == "local.sitegrab.app"
-                and info.get("CFBundleIconFile") == "AppIcon"
-                and info.get("CFBundleShortVersionString") == webui_module.__version__
-                and info.get("LSMinimumSystemVersion") == "11.0"
-                and "NSDownloadsFolderUsageDescription" in info
-                and (info.get("NSAppTransportSecurity") or {}).get(
-                    "NSAllowsLocalNetworking") is True
-                and exe_path.exists() and os.access(str(exe_path), os.X_OK)
-                and icon_path.exists() and icon_path.stat().st_size > 1000
-                and packaged_launcher.exists()
-                and os.access(str(packaged_launcher), os.X_OK)
-            )
-            if not check("Mac app bundle has its program, icon and Info.plist",
-                         bundle_ok, "%r" % (info.get("CFBundleIdentifier"),)):
-                failures.append("Mac app bundle")
-            expected_files = sorted(
-                p.relative_to(ROOT / "sitegrab").as_posix()
-                for p in (ROOT / "sitegrab").rglob("*")
-                if p.is_file() and "__pycache__" not in p.parts and p.name != ".DS_Store"
-            )
-            actual_files = sorted(
-                p.relative_to(packaged_root).as_posix()
-                for p in packaged_root.rglob("*")
-                if p.is_file() and p.name != ".DS_Store"
-            ) if packaged_root.exists() else []
-            same_files = (expected_files == actual_files and all(
-                (ROOT / "sitegrab" / rel).read_bytes()
-                == (packaged_root / rel).read_bytes() for rel in expected_files))
-            launcher_same = (packaged_launcher.exists()
-                             and packaged_launcher.read_bytes()
-                             == (ROOT / "bin" / "sitegrab").read_bytes())
-            if not check("Mac app carries the current SiteGrab files and templates",
-                         same_files and launcher_same,
-                         "%d packaged, %d source" % (len(actual_files), len(expected_files))):
-                failures.append("Mac app files")
-            archs = []
-            signed = False
-            if exe_path.exists():
-                try:
-                    archs = subprocess.run(["lipo", "-archs", str(exe_path)],
-                                           capture_output=True, text=True,
-                                           timeout=30).stdout.split()
-                except Exception:
-                    archs = []
-                try:
-                    verify = subprocess.run(
-                        ["codesign", "--verify", "--deep", "--strict", str(app_bundle)],
-                        capture_output=True, text=True, timeout=30)
-                    signed = verify.returncode == 0
-                except Exception:
-                    signed = False
-            if not check("Mac app is signed for Apple and Intel Macs",
-                         "arm64" in archs and "x86_64" in archs and signed,
-                         "archs=%s signed=%s" % (" ".join(archs), signed)):
-                failures.append("Mac app architectures")
-            readme_text = (ROOT / "README.md").read_text(encoding="utf-8")
-            source_text = "\n".join(
-                path.read_text(encoding="utf-8")
-                for path in sorted((ROOT / "macapp").glob("*.swift"))
-                if path.name != "make_icon.swift"
-            )
-            if not check("Mac app start, buttons and quit are in the docs and source",
-                         "**SiteGrab.app**" in readme_text
-                         and "**Start**" in readme_text
-                         and "**Stop**" in readme_text
-                         and "Command-Q" in readme_text
-                         and "WKWebView" in source_text
-                         and 'makeToolbarButton(title: "Start"' in source_text
-                         and 'makeToolbarButton(title: "Stop"' in source_text
-                         and 'withTitle: "Quit \\(appDisplayName)"' in source_text
-                         and (ROOT / "macapp" / "build.sh").exists()):
-                failures.append("Mac app docs and controls")
-
-            def read_interface(process, timeout=12.0):
-                lines = queue.Queue()
-
-                def read_lines():
-                    try:
-                        while True:
-                            line = process.stdout.readline()
-                            if not line:
-                                break
-                            lines.put(line)
-                    finally:
-                        lines.put(None)
-
-                threading.Thread(target=read_lines, daemon=True).start()
-                deadline = time.time() + timeout
-                while True:
-                    remaining = deadline - time.time()
-                    if remaining <= 0:
-                        break
-                    try:
-                        line = lines.get(timeout=remaining)
-                    except queue.Empty:
-                        break
-                    if line is None:
-                        break
-                    match = re.search(r"SITEGRAB_URL=(http://127\.0\.0\.1:(\d+)/)",
-                                      line.decode("utf-8", "replace"))
-                    if match:
-                        return match.group(1), int(match.group(2))
-                return "", 0
-
-            backend_env = dict(os.environ, HOME=str(tmp / "app-home"),
-                               PYTHONUNBUFFERED="1",
-                               SITEGRAB_PARENT_PID=str(os.getpid()))
-
-            def start_backend(parent_pid=None):
-                env = dict(backend_env)
-                if parent_pid is not None:
-                    env["SITEGRAB_PARENT_PID"] = str(parent_pid)
-                return subprocess.Popen(
-                    [sys.executable, str(ROOT / "bin" / "sitegrab"), "--gui",
-                     "--no-browser", "--port", "0"],
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-
-            def port_closed(port):
-                if not port:
-                    return False
-                try:
-                    with socket.create_connection(("127.0.0.1", port), timeout=1):
-                        return False
-                except OSError:
-                    return True
-
-            app_proc = None
-            stop_code = None
-            port = 0
-            page_ok = False
-            try:
-                app_proc = start_backend()
-                backend_url, port = read_interface(app_proc)
-                if backend_url:
-                    try:
-                        with urllib.request.urlopen(backend_url, timeout=8) as response:
-                            page_ok = (response.status == 200
-                                       and b"SiteGrab" in response.read())
-                    except Exception:
-                        page_ok = False
-                if not check("app backend on port 0 prints its real local address",
-                             backend_url.startswith("http://127.0.0.1:%d/" % port)
-                             and port > 0 and page_ok,
-                             "%s page=%s" % (backend_url, page_ok)):
-                    failures.append("app backend port 0")
-                if app_proc.poll() is None:
-                    app_proc.terminate()
-                    try:
-                        stop_code = app_proc.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        app_proc.kill()
-                        app_proc.wait(timeout=5)
-                if not check("app backend stops cleanly on SIGTERM",
-                             port > 0 and stop_code == 0 and port_closed(port),
-                             "code=%s closed=%s" % (stop_code, port_closed(port))):
-                    failures.append("app backend SIGTERM")
-            finally:
-                if app_proc is not None and app_proc.poll() is None:
-                    app_proc.kill()
-                    try:
-                        app_proc.wait(timeout=5)
-                    except Exception:
-                        pass
-
-            watch_proc = None
-            parent_proc = None
-            watch_code = None
-            watch_port = 0
-            watch_url = ""
-            try:
-                parent_proc = subprocess.Popen(
-                    [sys.executable, "-c", "import time; time.sleep(2.0)"])
-                watch_proc = start_backend(parent_proc.pid)
-                watch_url, watch_port = read_interface(watch_proc)
-                parent_proc.wait(timeout=10)
-                try:
-                    watch_code = watch_proc.wait(timeout=8)
-                except subprocess.TimeoutExpired:
-                    watch_proc.kill()
-                    watch_proc.wait(timeout=5)
-                if not check("app backend stops when its app is gone",
-                             bool(watch_url) and watch_code == 0
-                             and port_closed(watch_port),
-                             "url=%s code=%s closed=%s"
-                             % (watch_url, watch_code, port_closed(watch_port))):
-                    failures.append("app backend parent watch")
-            finally:
-                for proc in (watch_proc, parent_proc):
-                    if proc is not None and proc.poll() is None:
-                        proc.kill()
-                        try:
-                            proc.wait(timeout=5)
-                        except Exception:
-                            pass
+            failures.extend(macapp_checks.run(tmp, check))
+        print("\nRelease copies")
+        failures.extend(release_checks.run(ROOT, check))
 
         print("\nTLS certificates")
-        if not check("certificate errors are recognized",
-                     tls.is_cert_error(urllib.error.URLError(
-                         __import__("ssl").SSLCertVerificationError(
-                             1, "certificate verify failed")))):
-            failures.append("TLS error check")
-        empty_ca = tmp / "empty-ca.pem"
-        empty_ca.write_bytes(b"")
-        probe = (
-            "import sys; sys.path.insert(0, %r); "
-            "from sitegrab import tls; "
-            "print(tls.create_context().cert_store_stats()['x509_ca'])" % str(ROOT)
-        )
-        environment = dict(os.environ, SSL_CERT_FILE=str(empty_ca),
-                           SSL_CERT_DIR=str(tmp / "no-certs"))
-        probe_run = subprocess.run([sys.executable, "-c", probe], env=environment,
-                                   capture_output=True, text=True, timeout=120)
-        count = probe_run.stdout.strip()
-        if not check("TLS list is filled when Python has none",
-                     probe_run.returncode == 0 and count.isdigit() and int(count) > 0,
-                     (probe_run.stderr or probe_run.stdout).strip()[:200]):
-            failures.append("TLS store")
+        failures.extend(tls_checks.run(tmp, check))
 
     finally:
         server.shutdown()

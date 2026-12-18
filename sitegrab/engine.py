@@ -144,8 +144,10 @@ class Result:
     error_messages: list = field(default_factory=list)
     skipped_messages: list = field(default_factory=list)
     live_check: dict = field(default_factory=dict)
+    render_mode: str = "basic"
 
     def to_dict(self):
+        mode = "chrome" if self.render_mode == "chrome" else "basic"
         return {
             "site_dir": self.site_dir,
             "start_file": self.start_file,
@@ -168,6 +170,8 @@ class Result:
             "error_messages": list(self.error_messages),
             "skipped_messages": list(self.skipped_messages),
             "live_check": dict(self.live_check),
+            "render_mode": mode,
+            "render_mode_label": "Chrome render" if mode == "chrome" else "Basic mode",
         }
 
 
@@ -530,6 +534,7 @@ class Crawler:
         self._prefetched = {}
         self._start_blocked = False
         self.renderer = None
+        self._chrome_started = False
         self._render_saved = set()
 
     # ---- public API -------------------------------------------------
@@ -560,6 +565,7 @@ class Crawler:
                 scroll=self.opt.render_scroll,
             )
             self.renderer.start()
+            self._chrome_started = True
         except (render.RenderError, ValueError) as exc:
             if self.renderer is not None:
                 self.renderer.close()
@@ -660,7 +666,7 @@ class Crawler:
                 except Exception as exc:  # a resume is a hint, not a failure
                     self._log("warn", "Could not record all pages that scripts "
                                       "or manifests name: %s" % exc)
-            marker_path = os.path.join(self.site_dir, ".sitegrab")
+            marker_path = os.path.join(self.site_dir, paths.MARKER_NAME)
             try:
                 old_marker = {}
                 try:
@@ -668,26 +674,19 @@ class Crawler:
                         old_marker = json.load(handle)
                 except (OSError, ValueError):
                     old_marker = {}
-                with open(marker_path, "w", encoding="utf-8") as handle:
-                    with self._lock:
-                        saved_paths = dict(self._paths)
-                    marker = {
-                        "url": self.start_url,
-                        "start": self._chosen_start_rel(),
-                        "date": time.strftime("%Y-%m-%d %H:%M"),
-                        "paths": saved_paths,
-                    }
-                    if self._readonly:
-                        marker["read_only"] = True
-                    if isinstance(old_marker, dict):
-                        for keep in ("server", "connection"):
-                            previous = str(old_marker.get(keep) or "").strip()
-                            if previous:
-                                marker[keep] = previous
-                        if isinstance(old_marker.get("relay"), bool):
-                            marker["relay"] = old_marker["relay"]
-                    json.dump(marker, handle, indent=1)
-            except OSError:
+                with self._lock:
+                    saved_paths = dict(self._paths)
+                marker = {
+                    "url": self.start_url,
+                    "start": self._chosen_start_rel(),
+                    "date": time.strftime("%Y-%m-%d %H:%M"),
+                    "paths": saved_paths,
+                }
+                if self._readonly:
+                    marker["read_only"] = True
+                marker.update(paths.marker_settings(old_marker))
+                paths.write_site_marker(self.site_dir, marker)
+            except (OSError, ValueError):
                 pass
             try:
                 self._flush_manifest(force=True)
@@ -751,6 +750,7 @@ class Crawler:
             error_messages=list(self._error_messages),
             skipped_messages=list(self._skipped_messages),
             live_check=live_check,
+            render_mode="chrome" if self._chrome_started else "basic",
         )
         if result.stopped:
             self._log("warn", "Stopped. Partial download kept.")

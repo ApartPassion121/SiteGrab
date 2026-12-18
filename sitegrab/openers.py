@@ -8,8 +8,31 @@ import sys
 import webbrowser
 
 
-def open_url(url):
-    """Open a local web address in the default browser."""
+def open_url(url, browser=None):
+    """Open a local web address in the chosen browser, or the system default."""
+    if browser is None:
+        try:
+            from . import preferences
+            browser = preferences.load().get("default_browser", "system")
+        except Exception:
+            browser = "system"
+    if browser == "chrome":
+        if sys.platform == "darwin":
+            try:
+                completed = subprocess.run(
+                    ["open", "-a", "Google Chrome", url],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=30, check=False,
+                )
+                if completed.returncode == 0:
+                    return True
+            except (OSError, subprocess.SubprocessError):
+                pass
+        else:
+            try:
+                return bool(webbrowser.get("google-chrome").open(url))
+            except (webbrowser.Error, OSError):
+                pass
     try:
         return bool(webbrowser.open(url))
     except (webbrowser.Error, OSError):

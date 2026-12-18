@@ -8,8 +8,11 @@ ignores letter case, and keeps those names in the site's marker file.
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import posixpath
 import re
+import tempfile
 import unicodedata
 from urllib.parse import quote, unquote, urlsplit
 
@@ -125,6 +128,47 @@ def looks_binary(url: str) -> bool:
     path = urlsplit(url).path
     ext = posixpath.splitext(path)[1].lower()
     return ext in _BINARY_EXT
+
+
+MARKER_NAME = ".sitegrab"
+MARKER_SETTING_KEYS = ("server", "connection", "relay", "preferred_start", "update")
+
+
+def marker_settings(marker) -> dict:
+    """The site settings kept when SiteGrab writes the marker again."""
+    if not isinstance(marker, dict):
+        return {}
+    kept = {}
+    for key in ("server", "connection", "preferred_start"):
+        value = str(marker.get(key) or "").strip()
+        if value:
+            kept[key] = value
+    if isinstance(marker.get("relay"), bool):
+        kept["relay"] = marker["relay"]
+    if isinstance(marker.get("update"), dict):
+        kept["update"] = dict(marker["update"])
+    return kept
+
+
+def write_site_marker(site_dir: str, marker: dict) -> None:
+    """Write the marker through a temporary file, replacing it in one step."""
+    path = os.path.join(site_dir, MARKER_NAME)
+    temp = ""
+    try:
+        fd, temp = tempfile.mkstemp(prefix=MARKER_NAME + "-", dir=site_dir,
+                                    text=True)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(marker, handle, indent=1)
+        os.replace(temp, path)
+        temp = ""
+    except OSError as exc:
+        raise ValueError("Cannot save this site's settings: %s" % exc) from exc
+    finally:
+        if temp:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
 
 
 _BINARY_EXT = {

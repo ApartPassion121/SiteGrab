@@ -40,6 +40,19 @@ MODES = ("files", "relay", "open", "command", "code")
 PROFILE_KEYS = ("name", "template", "mode", "folder", "port", "start",
                 "spa", "read_only", "cookies", "target", "command")
 
+
+def profile_values(profile, **overrides):
+    """Profile form values for save(), with settings kept and overrides."""
+    values = {key: profile.get(key, "") for key in PROFILE_KEYS}
+    values.update({
+        "file": profile.get("file", ""),
+        "port": profile.get("port", 0),
+        "spa": "yes" if profile.get("spa") else "no",
+        "read_only": "yes" if profile.get("read_only") else "no",
+    })
+    values.update(overrides)
+    return values
+
 # The id is used by the page. The mode is the server behaviour. Several
 # templates can share one mode; they are presets, not extra features.
 TEMPLATES = (
@@ -1300,32 +1313,63 @@ class ServerManager:
                 })
         return items
 
-    def profile_for_folder(self, folder, preferred=""):
-        """The saved server for this exact folder, or None.
-
-        A saved site can name one server profile. If it has no name yet,
-        a running profile wins, then the most recently changed one.
-        """
+    def matching_profiles(self, folder):
+        """Saved profiles that use this exact folder, newest first."""
         text = str(folder or "").strip()
         if not text:
-            return None
+            return []
         root = os.path.realpath(os.path.expanduser(text))
-        if not os.path.isdir(root):
-            return None
-        self._prune_dead()
-        with self.lock:
-            running = dict(self.running)
         items = []
         for profile in self.profiles():
             item_folder = str(profile.get("folder") or "").strip()
             if not item_folder or not os.path.isabs(os.path.expanduser(item_folder)):
                 continue
-            if os.path.realpath(os.path.expanduser(item_folder)) != root:
-                continue
-            items.append(profile)
+            if os.path.realpath(os.path.expanduser(item_folder)) == root:
+                items.append(profile)
+        items.sort(key=lambda item: item.get("modified") or 0, reverse=True)
+        return items
+
+    def adopt_folder(self, file_name, folder):
+        """Point a saved profile at its moved folder and keep its settings."""
+        profile = self.profile(file_name)
+        wanted = os.path.abspath(os.path.expanduser(str(folder or "")))
+        self.save(profile_values(profile, folder=wanted))
+        return self.profile(profile.get("file"))
+
+    def profile_for_folder(self, folder, preferred=""):
+        """The saved server for this exact folder, or None.
+
+        A saved site can name one server profile. If its folder moved and the
+        old folder is gone, the profile follows the site. If it has no name
+        yet, a running profile wins, then the most recently changed one.
+        """
+        shown = os.path.abspath(os.path.expanduser(str(folder or "").strip()))
+        if not str(folder or "").strip() or not os.path.isdir(shown):
+            return None
+        root = os.path.realpath(shown)
+        self._prune_dead()
+        with self.lock:
+            running = dict(self.running)
+        wanted = os.path.basename(str(preferred or "").strip())
+        items = self.matching_profiles(root)
+        preferred_item = None
+        if wanted and not any(item.get("file") == wanted for item in items):
+            for profile in self.profiles():
+                if profile.get("file") == wanted:
+                    preferred_item = profile
+                    break
+        if wanted and preferred_item is not None:
+            old_folder = str(preferred_item.get("folder") or "").strip()
+            stale = True
+            if old_folder and os.path.isabs(os.path.expanduser(old_folder)):
+                stale = not os.path.isdir(os.path.expanduser(old_folder))
+            if stale:
+                try:
+                    return self.adopt_folder(wanted, shown)
+                except ValueError:
+                    pass
         if not items:
             return None
-        wanted = os.path.basename(str(preferred or "").strip())
         for profile in items:
             if wanted and profile.get("file") == wanted:
                 return profile
@@ -1333,7 +1377,6 @@ class ServerManager:
             entry = running.get(profile.get("file"))
             if entry is not None and entry.get("kind") != "open":
                 return profile
-        items.sort(key=lambda item: item.get("modified") or 0, reverse=True)
         return items[0]
 
     def delete(self, file_name):
@@ -1437,6 +1480,7 @@ class ServerManager:
         item["error"] = profile.get("error", "")
         item["profile_port"] = profile.get("port", 0)
         item["running"] = entry is not None
+        item["status"] = "Running on this Mac" if entry is not None else "Stopped"
         if entry is not None:
             item["url"] = entry.get("url", "")
             item["port"] = entry.get("port") or profile.get("port") or 0
@@ -1455,7 +1499,11 @@ class ServerManager:
             item["kind"] = ""
             item["started"] = 0
             item["warning"] = ""
-            item["log"] = ""
+            if profile.get("mode") in ("command", "code"):
+                item["log"] = read_log_tail(profile.get("name") or "",
+                                            self.log_dir)
+            else:
+                item["log"] = ""
         return item
 
     def status(self):

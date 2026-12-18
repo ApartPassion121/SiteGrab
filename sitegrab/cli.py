@@ -228,7 +228,8 @@ def main(argv=None):
         from .webui import run_gui
         return run_gui(out_root, port=args.port,
                        open_browser=not args.no_browser,
-                       prefill=args.url or "")
+                       prefill=args.url or "",
+                       use_preferences=(args.out is None))
 
     if not args.url:
         parser.print_help()
@@ -335,6 +336,9 @@ def main(argv=None):
         remaining = skipped_total - min(5, len(result.skipped_messages))
         if remaining > 0:
             print("  ... and %d more." % remaining)
+    mode_label = result.to_dict().get("render_mode_label")
+    if mode_label:
+        print("Mode used: %s." % mode_label)
     print("Folder: %s" % result.site_dir)
     if result.start_file:
         print("Start:  %s" % result.start_file)
