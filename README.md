@@ -315,17 +315,23 @@ Press **Settings** on a saved site to open its dedicated settings screen:
 If the site has no server yet, SiteGrab runs the folder check and shows a
 likely setup. Press **Add server** to save it. **Open** then starts that
 server profile and opens its address. If more than one server profile
-uses the folder, Advanced shows a list, and Open uses the profile you
-pick. If a site has no server profile, **Open** uses the simple viewer.
+uses the folder, Advanced shows a list. Choose one there before you
+change the start page or connection, and before **Save changes** can edit
+a profile for that folder. Open uses the profile you pick. If a site has
+no server profile, **Open** uses the simple viewer.
 Standalone profiles are under **App settings** > **Manage standalone
 server profiles**.
 
 Connection also appears in this settings screen. **Use saved files**
 turns the relay off. **Fill missing files from the live site** turns the
-relay on and needs internet. SiteGrab remembers this choice for that site.
-With the relay off, saved scripts can still make their own network
-requests. SiteGrab does not block them. Do not call a mode fully offline
-unless network access is blocked and tested.
+relay on and needs internet. SiteGrab remembers this choice for that site,
+separately from the server template. The site's server profile keeps its
+saved live address and cookies file when the relay is off, but the local
+server does not use them then. A running server restarts when the choice
+changes. Use **Live relay** or **Relay + sign-in** under Advanced to set a
+custom live address or cookies file. With the relay off, saved scripts can
+still make their own network requests. SiteGrab does not block them. Do
+not call a mode fully offline unless network access is blocked and tested.
 
 From Terminal, serve a saved folder yourself:
 
@@ -391,15 +397,19 @@ options**. SiteGrab keeps these settings in the site's `.sitegrab` file
 and keeps them when a new download updates the site. It also keeps the
 start page choice and **Next update** settings there. If you move a saved
 site folder and the old path is gone, SiteGrab links its saved server
-profile to the new path.
+profile to the new path. The server profile keeps its saved live address
+and cookies file while the relay is off. The local server does not use
+them when the relay is off.
 
 - **Use saved files** turns the relay off. Saved scripts can still make
   their own network requests. SiteGrab does not block them. Do not call this
   mode fully offline unless network access is blocked and tested.
 
 - The relay talks only to the saved site's own address, which SiteGrab
-  writes in the `.sitegrab` file. It does not fetch other sites.
-- It uses GET and HEAD. It sends no cookies, sign-in data or form posts.
+  writes in the `.sitegrab` file, or to the live address saved in its
+  server profile. It does not fetch other sites.
+- It uses GET and HEAD. It sends no form posts. It sends the saved cookies
+  file only when the relay is on and only to the saved site's address.
 - A small reply is kept when its type fits the file name. The next open can
   use it without the live site. Large or compressed replies are not kept.
 - A service worker script can be fetched like any other file. The page's

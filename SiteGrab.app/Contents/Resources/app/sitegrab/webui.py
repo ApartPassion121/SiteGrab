@@ -596,6 +596,10 @@ class App:
                 "out_root": self.out_root,
             }
 
+    def _site_profile_policy(self, site_dir):
+        """The one rule for the server profile that controls a saved site."""
+        return _SiteProfilePolicy(site_dir, self.servers)
+
     def recent(self):
         items = []
         try:
@@ -616,14 +620,10 @@ class App:
             marker = _site_marker(entry.path)
             if marker:
                 read_only = marker.get("read_only") is True
-            selected_server = str(marker.get("server") or "").strip()
-            chosen = self.servers.profile_for_folder(entry.path, selected_server)
-            exact = self.servers.matching_profiles(entry.path)
-            chosen_selected = bool(chosen and selected_server
-                                   and chosen.get("file") == selected_server)
-            ambiguous = len(exact) > 1 and not chosen_selected
-            if ambiguous:
-                chosen = None
+            policy = self._site_profile_policy(entry.path)
+            chosen = policy.chosen
+            exact = policy.exact
+            ambiguous = policy.ambiguous
             start_rel = _site_start_rel(entry.path, marker, chosen)
             start_file = (os.path.join(entry.path, *start_rel.split("/"))
                           if start_rel else "")
@@ -667,38 +667,10 @@ class App:
         items.sort(key=lambda item: item["modified"], reverse=True)
         return {"sites": items, "out_root": self.out_root}
 
-    def _sync_profile_connection(self, profile, connection):
-        """Keep a Files or Live relay profile in step with the site choice."""
-        if not profile or profile.get("mode") not in ("files", "relay"):
-            return profile
-        wanted = "relay" if connection == "relay" else "files"
-        if profile.get("mode") == wanted:
-            return profile
-        if wanted == "relay":
-            if profile.get("cookies"):
-                template = "relay-auth"
-            elif profile.get("spa"):
-                template = "relay-spa"
-            else:
-                template = "relay"
-        else:
-            if profile.get("read_only"):
-                template = "forms"
-            elif profile.get("spa"):
-                template = "spa"
-            else:
-                template = "files"
-        values = servers.profile_values(
-            profile, template=template, mode=wanted)
-        if wanted == "files":
-            values["cookies"] = ""
-            values["target"] = ""
-        self.servers.save(values)
-        return self.servers.profile(profile.get("file"))
-
     def set_site_connection(self, payload):
         site_name = str(payload.get("name") or payload.get("site") or "").strip()
         site_dir = self._saved_site_dir(site_name)
+        chosen = self._site_profile_policy(site_dir).require_change("connection")
         value = payload.get("connection")
         if value is None and "relay" in payload and not isinstance(payload.get("relay"), str):
             connection = "relay" if payload.get("relay") else "saved"
@@ -712,8 +684,6 @@ class App:
             if not connection:
                 raise ValueError(
                     "Choose Use saved files or Fill missing files from the live site.")
-        chosen = self.servers.profile_for_folder(
-            site_dir, _site_server_file(site_dir))
         if connection == "relay":
             has_target = bool(chosen and str(chosen.get("target") or "").strip())
             has_address = bool(str(_site_marker(site_dir).get("url") or "").strip())
@@ -721,11 +691,35 @@ class App:
                 raise ValueError(
                     "This saved site has no live address. Use saved files, "
                     "or save the site again to keep its address.")
-        if chosen is not None:
-            chosen = self._sync_profile_connection(chosen, connection)
+        # The site marker owns the connection choice. The server profile
+        # keeps its saved template, live address and cookies file unchanged.
+        wanted = connection == "relay"
+        restarted = False
+        if chosen is not None and chosen.get("mode") in ("files", "relay"):
+            file_name = str(chosen.get("file") or "")
+            with self.servers.lock:
+                entry = self.servers.running.get(file_name)
+            if entry is not None and entry.get("kind") != "open":
+                if bool(entry.get("relay")) != wanted:
+                    # Restart at once so an open server cannot keep using the
+                    # old address or cookies after the choice changes.
+                    self.servers.start(file_name, relay=wanted)
+                    restarted = True
+        stopped_viewer = False
+        site_real = os.path.realpath(site_dir)
+        with self.lock:
+            keys = [key for key in self.viewers
+                    if os.path.realpath(key[0]) == site_real
+                    and bool(key[1]) != wanted]
+            viewers = [self.viewers.pop(key) for key in keys]
+        for server, _port in viewers:
+            stop_viewer(server)
+        stopped_viewer = bool(viewers)
         _set_site_connection(site_dir, connection)
         result = self.servers.status()
         current = _site_connection(site_dir, chosen)
+        result["restarted"] = restarted
+        result["stopped_viewer"] = stopped_viewer
         result["site"] = {"name": site_name, "connection": current,
                           "relay": current == "relay"}
         return result
@@ -740,11 +734,10 @@ class App:
         """Choose the page that Open shows for a saved site."""
         name = str(payload.get("name") or "").strip()
         site_dir = self._saved_site_dir(name)
+        chosen = self._site_profile_policy(site_dir).require_change("start page")
         rel = _site_file_rel(site_dir, payload.get("start"))
         if not rel:
             raise ValueError("Choose a saved page in this site.")
-        chosen = self.servers.profile_for_folder(
-            site_dir, _site_server_file(site_dir))
         if chosen and chosen.get("mode") in ("files", "relay"):
             self.servers.save(servers.profile_values(chosen, start=rel))
         marker = _site_marker(site_dir)
@@ -983,21 +976,20 @@ class App:
     def save_server(self, payload):
         site_name = str(payload.get("site") or "").strip()
         site_dir = self._saved_site_dir(site_name) if site_name else ""
+        if site_dir:
+            self._site_profile_policy(site_dir).block_save(payload)
         saved = self.servers.save(payload)
         linked = False
         if site_dir:
-            try:
-                same = (os.path.realpath(os.path.expanduser(
-                    str(saved.get("folder") or ""))) == os.path.realpath(site_dir))
-            except OSError:
-                same = False
-            if same:
+            if _same_folder(saved.get("folder"), site_dir):
                 _set_site_server_file(site_dir, saved.get("file") or "")
                 linked = True
                 if saved.get("mode") in ("files", "relay"):
-                    _set_site_connection(
-                        site_dir,
-                        "relay" if saved.get("mode") == "relay" else "saved")
+                    marker = _site_marker(site_dir)
+                    if not _site_connection_choice(marker):
+                        _set_site_connection(
+                            site_dir,
+                            "relay" if saved.get("mode") == "relay" else "saved")
                     start_rel = _site_file_rel(site_dir, saved.get("start"))
                     if start_rel:
                         marker = _site_marker(site_dir)
@@ -1010,8 +1002,7 @@ class App:
             if linked:
                 chosen = saved
             else:
-                chosen = self.servers.profile_for_folder(
-                    site_dir, _site_server_file(site_dir)) or {}
+                chosen = self._site_profile_policy(site_dir).chosen or {}
             connection = _site_connection(site_dir, chosen)
             result["site"] = {
                 "name": site_name,
@@ -1029,19 +1020,14 @@ class App:
         site_dir = self._saved_site_dir(site_name)
         file_name = os.path.basename(str(payload.get("file") or "").strip())
         profile = self.servers.profile(file_name)
-        folder = str(profile.get("folder") or "").strip()
-        try:
-            same = bool(folder) and (
-                os.path.realpath(os.path.expanduser(folder))
-                == os.path.realpath(site_dir))
-        except OSError:
-            same = False
-        if not same:
+        if not _same_folder(profile.get("folder"), site_dir):
             raise ValueError("That server does not use this saved site's folder.")
         _set_site_server_file(site_dir, file_name)
         if profile.get("mode") in ("files", "relay"):
-            _set_site_connection(
-                site_dir, "relay" if profile.get("mode") == "relay" else "saved")
+            if not _site_connection_choice(_site_marker(site_dir)):
+                _set_site_connection(
+                    site_dir,
+                    "relay" if profile.get("mode") == "relay" else "saved")
             start_rel = _site_file_rel(site_dir, profile.get("start"))
             if start_rel:
                 marker = _site_marker(site_dir)
@@ -1061,10 +1047,22 @@ class App:
         }
         return result
 
+    def _server_relay_choice(self, file_name, profile):
+        """The saved site's connection choice for its linked server profile."""
+        folder = str(profile.get("folder") or "").strip()
+        if not folder:
+            return None
+        folder = os.path.abspath(os.path.expanduser(folder))
+        if not os.path.isdir(folder) or not _is_saved_site(folder):
+            return None
+        return self._site_profile_policy(folder).relay_override(file_name, profile)
+
     def start_server(self, payload):
         file_name = str(payload.get("file") or "")
+        profile = self.servers.profile(file_name)
         with self.lock:
-            result = self.servers.start(file_name)
+            result = self.servers.start(
+                file_name, relay=self._server_relay_choice(file_name, profile))
             status = self.servers.status()
         status["server"] = result
         return status
@@ -1179,15 +1177,7 @@ class App:
         folder = os.path.realpath(os.path.expanduser(str(site_dir or "")))
         profile = None
         if folder and os.path.isdir(folder):
-            selected_server = _site_server_file(folder)
-            exact = self.servers.matching_profiles(folder)
-            profile = self.servers.profile_for_folder(folder, selected_server)
-            chosen_selected = bool(profile and selected_server
-                                   and profile.get("file") == selected_server)
-            if len(exact) > 1 and not chosen_selected:
-                raise ValueError(
-                    "Several server profiles use this folder. Open Settings "
-                    "for this site and choose one.")
+            profile = self._site_profile_policy(folder).require_open()
         connection = _site_connection(folder, profile)
         relay = connection == "relay"
         if profile is None:
@@ -1400,6 +1390,74 @@ def _site_server_file(site_dir):
     return str(_site_marker(site_dir).get("server") or "").strip()
 
 
+def _same_folder(folder_text, site_dir):
+    text = str(folder_text or "").strip()
+    if not text or not site_dir:
+        return False
+    try:
+        return (os.path.realpath(os.path.expanduser(text))
+                == os.path.realpath(site_dir))
+    except OSError:
+        return False
+
+
+class _SiteProfilePolicy:
+    """The one rule for the server profile that controls a saved site."""
+
+    def __init__(self, site_dir, servers):
+        self.site_dir = site_dir
+        self.selected = _site_server_file(site_dir)
+        self.chosen = servers.profile_for_folder(site_dir, self.selected)
+        self.exact = servers.matching_profiles(site_dir)
+        chosen_selected = bool(self.chosen and self.selected
+                               and self.chosen.get("file") == self.selected)
+        self.ambiguous = len(self.exact) > 1 and not chosen_selected
+        if self.ambiguous:
+            self.chosen = None
+
+    def _selection_error(self, tail):
+        return ValueError("Several server profiles use this folder. " + tail)
+
+    def require_change(self, label):
+        if self.ambiguous:
+            raise self._selection_error(
+                "Choose one under Advanced before changing the %s." % label)
+        return self.chosen
+
+    def require_open(self):
+        if self.ambiguous:
+            raise self._selection_error(
+                "Open Settings for this site and choose one.")
+        return self.chosen
+
+    def block_save(self, payload):
+        if not self.ambiguous:
+            return
+        requested_file = os.path.basename(
+            str(payload.get("file") or "").strip())
+        exact_files = {item.get("file") for item in self.exact}
+        if (_same_folder(payload.get("folder"), self.site_dir)
+                or (requested_file and requested_file in exact_files)):
+            raise self._selection_error(
+                "Choose one under Advanced before saving changes to this site.")
+
+    def relay_override(self, file_name, profile):
+        """The explicit site connection choice for a server start, or None."""
+        if profile.get("mode") not in ("files", "relay"):
+            return None
+        folder = str(profile.get("folder") or "").strip()
+        if not folder:
+            return None
+        folder = os.path.abspath(os.path.expanduser(folder))
+        if (not os.path.isdir(folder) or not _is_saved_site(folder)
+                or os.path.realpath(folder) != os.path.realpath(self.site_dir)):
+            return None
+        if self.selected and self.selected != file_name:
+            return None
+        choice = _site_connection_choice(_site_marker(self.site_dir))
+        return (choice == "relay") if choice else None
+
+
 def _write_site_marker(site_dir, marker):
     paths.write_site_marker(site_dir, marker)
 
@@ -1410,9 +1468,9 @@ def _set_site_server_file(site_dir, file_name):
     _write_site_marker(site_dir, marker)
 
 
-def _site_connection(site_dir, profile=None):
-    """Return "relay" or "saved" for this saved site."""
-    marker = _site_marker(site_dir)
+def _site_connection_choice(marker):
+    """The explicit site connection choice, or an empty string if unset."""
+    marker = marker if isinstance(marker, dict) else {}
     value = str(marker.get("connection") or "").strip().lower()
     if value in ("saved", "relay"):
         return value
@@ -1420,6 +1478,14 @@ def _site_connection(site_dir, profile=None):
         return "relay"
     if marker.get("relay") is False:
         return "saved"
+    return ""
+
+
+def _site_connection(site_dir, profile=None):
+    """Return "relay" or "saved" for this saved site."""
+    choice = _site_connection_choice(_site_marker(site_dir))
+    if choice:
+        return choice
     if profile and profile.get("mode") == "relay":
         return "relay"
     return "saved"

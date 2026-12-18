@@ -270,7 +270,7 @@
             <div id="server-connection-choices">
               <label class="check"><input id="site-connection-saved" type="radio" name="site-connection" value="saved" checked> Use saved files</label>
               <label class="check"><input id="site-connection-relay" type="radio" name="site-connection" value="relay"> Fill missing files from the live site (needs internet)</label>
-              <p class="hint">The relay is off with Use saved files. Saved scripts can still make their own network requests; SiteGrab does not block them. A mode is not fully offline unless network access is blocked and tested.</p>
+              <p class="hint">The relay is off with Use saved files. This choice is saved separately from the server template. SiteGrab keeps the saved live address and cookies file for later, but does not use them while the relay is off. To set a custom live address or cookies file, choose Live relay or Relay + sign-in under Advanced. Saved scripts can still make their own network requests; SiteGrab does not block them. A mode is not fully offline unless network access is blocked and tested.</p>
             </div>
             <p id="server-connection-note" class="hint hidden"></p>
           </fieldset>

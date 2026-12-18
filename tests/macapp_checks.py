@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import queue
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -141,7 +143,7 @@ def run(tmp, check):
         if parent_pid is not None:
             env["SITEGRAB_PARENT_PID"] = str(parent_pid)
         return subprocess.Popen(
-            [sys.executable, str(ROOT / "bin" / "sitegrab"), "--gui",
+            [sys.executable, str(packaged_launcher), "--gui",
              "--no-browser", "--port", "0"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
 
@@ -222,5 +224,78 @@ def run(tmp, check):
                     proc.wait(timeout=5)
                 except Exception:
                     pass
+
+    result_path = tmp / "app-self-test.json"
+    (tmp / "app-home").mkdir(exist_ok=True)
+    app_test_env = dict(os.environ, HOME=str(tmp / "app-home"),
+                        SITEGRAB_PYTHON=sys.executable,
+                        SITEGRAB_APP_TEST_RESULT=str(result_path),
+                        PYTHONDONTWRITEBYTECODE="1")
+    app_test = None
+    app_code = None
+    app_error = ""
+    try:
+        if exe_path.exists():
+            app_test = subprocess.Popen(
+                [str(exe_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env=app_test_env, text=True)
+            try:
+                app_out, app_err = app_test.communicate(timeout=75)
+                app_code = app_test.returncode
+                app_error = (app_err or app_out or "")[-400:]
+            except subprocess.TimeoutExpired:
+                app_test.kill()
+                app_out, app_err = app_test.communicate(timeout=5)
+                app_code = -1
+                app_error = "timeout: " + (app_err or app_out or "")[-300:]
+    except Exception as exc:
+        app_error = str(exc)
+    finally:
+        if app_test is not None and app_test.poll() is None:
+            app_test.kill()
+            try:
+                app_test.wait(timeout=5)
+            except Exception:
+                pass
+    self_test = {}
+    if result_path.is_file():
+        try:
+            self_test = json.loads(result_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            app_error = (app_error + " result: " + str(exc)).strip()
+    checks = self_test.get("checks")
+    required_checks = (
+        "window_visible", "window_title", "window_subtitle_running",
+        "toolbar_start_button", "toolbar_stop_button",
+        "start_disabled_when_running", "stop_enabled_when_running",
+        "initial_page_loaded", "initial_page_url", "menu_quit_item",
+        "webview_navigation", "toolbar_stop_click", "stopped_phase",
+        "stopped_subtitle", "stopped_page", "start_enabled_when_stopped",
+        "stop_disabled_when_stopped", "stopped_port_closed",
+        "toolbar_start_click", "restart_running", "restart_subtitle",
+        "restart_page_loaded", "start_disabled_when_running_again",
+        "stop_enabled_when_running_again",
+    )
+    checks_ok = (isinstance(checks, dict)
+                 and all(checks.get(name) is True
+                         for name in required_checks)
+                 and all(value is True for value in checks.values()))
+
+    def url_port_closed(url):
+        try:
+            port = urllib.parse.urlparse(str(url)).port or 0
+        except ValueError:
+            return False
+        return port > 0 and port_closed(port)
+
+    closed_after = (url_port_closed(self_test.get("first_url", ""))
+                    and url_port_closed(self_test.get("second_url", "")))
+    if not check("Mac app window, toolbar and WebView work",
+                 app_code == 0 and self_test.get("ok") is True and checks_ok
+                 and closed_after,
+                 "code=%s closed=%s result=%s"
+                 % (app_code, closed_after,
+                    repr(self_test if self_test else app_error)[:320])):
+        failures.append("Mac app window toolbar WebView")
 
     return failures

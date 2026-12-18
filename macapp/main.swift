@@ -42,6 +42,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
         }
         startService()
+        AppSelfTest.startIfRequested(window: window, webView: webView,
+                                     backend: backend)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

@@ -878,11 +878,14 @@ def start_viewer(root, port=0, exact=False, isolate=False, token=None, relay=Fal
         if not os.path.isfile(os.path.join(root, *parts)):
             raise ValueError("The start file is not in the folder.")
         fallback = "/".join(parts)
-    origin = _origin_from_url(relay_target) if relay_target else (relay_origin(root) if relay else "")
-    if relay_target and not origin:
-        raise ValueError("The relay target must be an http or https address.")
-    if relay and not origin:
-        raise ValueError("Live relay needs a saved site folder with its site address.")
+    origin = ""
+    if relay:
+        origin = (_origin_from_url(relay_target) if relay_target
+                  else relay_origin(root))
+        if relay_target and not origin:
+            raise ValueError("The relay target must be an http or https address.")
+        if not origin:
+            raise ValueError("Live relay needs a saved site folder with its site address.")
     cookies = []
     if cookies_file:
         if not relay:

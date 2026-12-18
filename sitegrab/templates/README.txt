@@ -28,14 +28,17 @@ Each saved site has a Settings button in the app. It fills the folder and
 shows the server and connection settings for that site. If the site has no
 server yet, the folder check shows a likely setup. Press Add server to save
 it. Open then starts that server profile. If a site has no server profile,
-Open uses the simple viewer. Profiles for other folders stay in the Local
-servers panel.
+Open uses the simple viewer. If several server profiles use the folder,
+choose one in Settings before changing the start page or connection.
+Profiles for other folders stay in the Local servers panel.
 
 In Settings, Use saved files turns the relay off. Fill missing files from
 the live site turns the relay on and needs internet. SiteGrab remembers
-this choice for that site. With the relay off, saved scripts can still
-make their own network requests. SiteGrab does not block them. A mode is
-not fully offline unless network access is blocked and tested.
+this choice for that site. The live address and cookies file stay saved
+for the server profile while the relay is off, but the local server does
+not use them then. With the relay off, saved scripts can still make their
+own network requests. SiteGrab does not block them. A mode is not fully
+offline unless network access is blocked and tested.
 
 Common choices
 --------------

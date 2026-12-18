@@ -90,11 +90,11 @@
 		</data>
 		<key>Resources/app/sitegrab/serve.py</key>
 		<data>
-		4Kus95SdRPFD2JL+tajSvRJaD4I=
+		5JCfNMF+nxwxLztm7df/vSv2x9I=
 		</data>
 		<key>Resources/app/sitegrab/servers.py</key>
 		<data>
-		rzG9fivJ2m0Z2RJAmSuA2ByXPzE=
+		MHfFu17+xlyedNhn9tKR3bGC56Y=
 		</data>
 		<key>Resources/app/sitegrab/sitemaps.py</key>
 		<data>
@@ -102,7 +102,7 @@
 		</data>
 		<key>Resources/app/sitegrab/templates/README.txt</key>
 		<data>
-		yjsPqY38LstsFv5Nio693YZrBpI=
+		FML/C7xRCktR+IzTd08XcolNgbw=
 		</data>
 		<key>Resources/app/sitegrab/templates/code.txt</key>
 		<data>
@@ -170,7 +170,7 @@
 		</data>
 		<key>Resources/app/sitegrab/ui/app_recent.js</key>
 		<data>
-		fy6n0y3DZgs0gKOzvdrDFbTGwh0=
+		Um6iJ8owlrAyL7OimGU8DspUoTA=
 		</data>
 		<key>Resources/app/sitegrab/ui/app_servers.js</key>
 		<data>
@@ -178,7 +178,7 @@
 		</data>
 		<key>Resources/app/sitegrab/ui/page.html</key>
 		<data>
-		Ehw8WRW6iFoVi+Vpo5yX4Mt2vE0=
+		tiLv0pj9OJraovezcfnIgOS4aEQ=
 		</data>
 		<key>Resources/app/sitegrab/ui/style.css</key>
 		<data>
@@ -186,7 +186,7 @@
 		</data>
 		<key>Resources/app/sitegrab/webui.py</key>
 		<data>
-		cypX/ZxV/O75Kgy3wKzeCYJJCOY=
+		EDd/YKIMbIrmtHBmwPM8lT593/c=
 		</data>
 		<key>Resources/app/sitegrab/webui_assets.py</key>
 		<data>
@@ -346,14 +346,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			WHYJURP6ahAXKc4hiR4bwt9cVXGnkzdY0CzpudMMXYg=
+			uM//p1cqiUy4MZoq+cIOA7FFqWX10XigMuLFSLJdMKg=
 			</data>
 		</dict>
 		<key>Resources/app/sitegrab/servers.py</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			HinvHPn3YOerfcSnmPXQd8pVtrOJKgfoRHgYQw4E2Y4=
+			jzdTy21bOWBTOb3M5tFAT//vvRNeDvt0XcoyDiGjHGQ=
 			</data>
 		</dict>
 		<key>Resources/app/sitegrab/sitemaps.py</key>
@@ -367,7 +367,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			96A7YoT46qnvb1cYKBWhiBMDPYU28T6tuTNHlZRl0+g=
+			/K5z4OjWgnI6aOWOzkaY8yuCoQVTwYuScHOOFXdAPDk=
 			</data>
 		</dict>
 		<key>Resources/app/sitegrab/templates/code.txt</key>
@@ -486,7 +486,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			KUH2NKFyr+a/mFKn0NRi4Crn0+/xMcLZ56RGkuAqOfA=
+			1hnPJXlQft12mxpHbo6lKyrX3+Wj566bz+JgpQ53sBE=
 			</data>
 		</dict>
 		<key>Resources/app/sitegrab/ui/app_servers.js</key>
@@ -500,7 +500,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			dQ1r6G7aACt4erGS1/WaSx4tnpXzT7PFsskEoDhvOlk=
+			wHdO0kaez7teGv1Y0Oly8y6I5ryZ1HFA3C/zGYOBHFQ=
 			</data>
 		</dict>
 		<key>Resources/app/sitegrab/ui/style.css</key>
@@ -514,7 +514,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Opy41drPoJ9Yc5myZOT9Fm4b4GrW2rQ0i4y4+ZilgMo=
+			0cd3/i2bzCzys2/lYTPZ4YfAxlAi1W2R++C923riQck=
 			</data>
 		</dict>
 		<key>Resources/app/sitegrab/webui_assets.py</key>

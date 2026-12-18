@@ -363,8 +363,9 @@ def parse_profile(text):
             cookies = ""
         else:
             cookies = os.path.abspath(os.path.expanduser(cookies))
-            if not os.path.isfile(cookies):
-                errors.append("Cookies file is not there: %s." % cookies)
+            # Check the file when the relay or live copy uses it. A saved
+            # cookies file can be moved or recreated while the relay is off,
+            # and saved-files mode must still start without it.
     profile["cookies"] = cookies
 
     command = str(profile.get("command") or "").strip()
@@ -690,7 +691,9 @@ def start_profile(profile, log_dir=LOG_DIR):
                 port=int(profile.get("port") or 0),
                 exact=bool(profile.get("port")),
                 relay=relay,
-                relay_target=profile.get("target") or "",
+                # Saved relay settings stay in the profile when the site's
+                # relay is off, but the local server must not use them then.
+                relay_target=(profile.get("target") or "") if relay else "",
                 fallback=(profile.get("start") or "") if profile.get("spa") else "",
                 read_only=read_only,
                 cookies_file=(profile.get("cookies") or "") if relay else "",

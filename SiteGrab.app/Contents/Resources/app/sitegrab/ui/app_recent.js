@@ -279,6 +279,10 @@ function siteConnectionIsRelay(site) {
   return !!site && (site.connection === "relay" || site.relay === true);
 }
 
+function siteSelectionLocked(site) {
+  return !!(site && site.server_ambiguous);
+}
+
 function applySiteConnectionInfo(site, info) {
   if (!site || !info || !info.connection) return;
   const relay = info.connection === "relay" || info.relay === true;
@@ -296,7 +300,13 @@ function showSiteConnection(site, mode) {
   const local = !mode || mode === "files" || mode === "relay";
   $("server-connection-choices").classList.toggle("hidden", !local);
   const note = $("server-connection-note");
-  if (local) {
+  const locked = siteSelectionLocked(site);
+  $("site-connection-saved").disabled = locked;
+  $("site-connection-relay").disabled = locked;
+  if (locked) {
+    note.textContent = "Several server profiles use this folder. Choose one under Advanced before changing the connection.";
+    note.classList.remove("hidden");
+  } else if (local) {
     note.textContent = "";
     note.classList.add("hidden");
   } else if (mode === "open") {
@@ -322,10 +332,10 @@ async function saveSiteConnection(relay) {
     });
     applySiteConnectionInfo(settingsSite, data.site || {});
     if (Array.isArray(data.servers)) renderServers(data);
-    const connectionRunning = !!(settingsSite.server_file && (serverItems || []).some(
-      (item) => item.file === settingsSite.server_file && item.running));
-    const restartNote = connectionRunning
-      ? " Stop it and start it again to use the new settings." : "";
+    const restartNote = data.restarted
+      ? " The running local server restarted with the new connection."
+      : (data.stopped_viewer
+        ? " The running built-in viewer stopped. Press Open to use the new connection." : "");
     if (settingsSite.server_file) {
       const profile = (serverItems || []).find(
         (item) => item.file === settingsSite.server_file);
@@ -343,7 +353,8 @@ async function saveSiteConnection(relay) {
         + restartNote);
     } else {
       showServerMessage("Connection for saved site \u201c" + settingsSite.name
-        + "\u201d: Use saved files. Saved scripts can still make their own network requests."
+        + "\u201d: Use saved files. Saved scripts can still make their own network requests. "
+        + "The saved live address and cookies file are kept for later and are not used while the relay is off."
         + restartNote);
     }
     loadRecent();
@@ -351,9 +362,13 @@ async function saveSiteConnection(relay) {
     if (settingsSite) {
       settingsSite.connection = previous ? "relay" : "saved";
       settingsSite.relay = previous;
-      showSiteConnection(settingsSite, $("server-mode").value);
     }
+    await refreshSelectedSite();
+    if (settingsSite) showSiteConnection(settingsSite, $("server-mode").value);
     showServerMessage(err.message, true);
+    refreshSiteStatus();
+    loadServers();
+    loadRecent();
   }
 }
 
@@ -477,6 +492,11 @@ function populateStartChoices(site) {
     select.appendChild(option);
   });
   select.value = (site && site.start) || choices[0];
+  const locked = siteSelectionLocked(site);
+  select.disabled = locked;
+  button.disabled = locked;
+  select.title = locked ? "Choose a server profile under Advanced first." : "";
+  button.title = locked ? "Choose a server profile under Advanced first." : "";
 }
 
 function fillNextUpdate(site) {
@@ -543,7 +563,7 @@ function refreshSiteStatus() {
     stop.classList.toggle("hidden", !viewing);
     stop.disabled = !viewing;
     if (site.server_ambiguous) {
-      note.textContent = "Several server profiles use this folder. Choose one under Advanced, then press Save changes.";
+      note.textContent = "Several server profiles use this folder. Choose one under Advanced before changing the start page or connection.";
     } else if (viewing) {
       note.textContent = "The built-in local viewer is running on this Mac. Press Open to view it, or Stop to stop it.";
     } else {
@@ -565,6 +585,7 @@ async function refreshSelectedSite() {
       settingsSite = found;
       populateStartChoices(settingsSite);
       updateSiteOverview(settingsSite);
+      showSiteConnection(settingsSite, $("server-mode").value);
       refreshSiteStatus();
     }
   } catch (err) {
@@ -595,10 +616,11 @@ async function saveSiteStart() {
     loadRecent();
     loadServers();
   } catch (err) {
+    await refreshSelectedSite();
     message.textContent = err.message;
     message.style.color = "var(--err)";
   }
-  button.disabled = false;
+  button.disabled = siteSelectionLocked(settingsSite);
 }
 
 async function saveSiteUpdate() {
@@ -658,11 +680,14 @@ async function openSiteSettings(site) {
       + "\u201d. Server: " + (profile.name || profile.file)
       + ". Press Save changes to keep changes, or Cancel edit to close.");
   } else if (profiles.length) {
+    settingsSite = null;
+    resetServerForm();
     settingsSite = fresh;
-    editServer(profiles[0], true);
     setSiteSettingsNote(fresh);
-    showSiteConnection(fresh, profiles[0].mode);
+    showSiteConnection(fresh, "files");
     populateSiteChoices(fresh, profiles, "");
+    $("server-folder").value = fresh.path || "";
+    $("server-name").value = fresh.name || "";
     showServerMessage("Several server profiles use the folder of \u201c" + fresh.name
       + "\u201d. Choose one in Configuration for this site. Open uses the one you choose.");
   } else {

@@ -1078,6 +1078,64 @@ def link_problems(folder, allow_missing=()):
     return problems
 
 
+class AmbiguousProfileSite:
+    """A saved site with two server profiles that use its folder."""
+
+    def __init__(self, tmp):
+        self.root = tmp / "settings-multi-root"
+        self.site = self.root / "multi-site"
+        self.site.mkdir(parents=True)
+        (self.site / "index.html").write_text("<h1>Multi home</h1>\n", encoding="utf-8")
+        (self.site / "other.html").write_text("<h1>Multi other</h1>\n", encoding="utf-8")
+        (self.site / "third.html").write_text("<h1>Multi third</h1>\n", encoding="utf-8")
+        (self.site / ".sitegrab").write_text(json.dumps({
+            "url": "https://multi.example/", "start": "index.html", "paths": {},
+        }), encoding="utf-8")
+        self.app = webui_module.App(str(self.root))
+        self.manager = servers_module.ServerManager(str(tmp / "settings-multi-profiles"))
+        self.first = self.save_profile("Multi index", "index.html")
+        self.second = self.save_profile("Multi other", "other.html")
+        self.app.servers = self.manager
+        self.other = tmp / "settings-multi-other"
+        self.other.mkdir()
+        (self.other / "index.html").write_text("<h1>Other</h1>\n",
+                                               encoding="utf-8")
+
+    def save_profile(self, name, start):
+        return self.manager.save({
+            "name": name, "template": "files", "mode": "files",
+            "folder": str(self.site), "port": "0", "start": start,
+            "spa": "no", "read_only": "no", "cookies": "", "target": "",
+            "command": "", "file": "",
+        })
+
+    def recent(self):
+        return next((item for item in self.app.recent().get("sites") or []
+                     if item.get("name") == "multi-site"), {})
+
+    def profiles(self):
+        return {item.get("file"): (item.get("folder"), item.get("start"))
+                for item in self.manager.profiles()}
+
+    def starts(self):
+        return {item.get("file"): item.get("start")
+                for item in self.manager.profiles()}
+
+    def marker(self):
+        return (self.site / ".sitegrab").read_text(encoding="utf-8")
+
+    def write_marker(self, text):
+        (self.site / ".sitegrab").write_text(text, encoding="utf-8")
+
+    @staticmethod
+    def attempt(action):
+        try:
+            action()
+        except ValueError as exc:
+            return str(exc)
+        return ""
+
+
 def main():
     tmp = Path(tempfile.mkdtemp(prefix="sitegrab-selftest-"))
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -5097,7 +5155,9 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                      and "This server is running on this Mac. Stop it and start it again" in ui_page
                      and "Stop it and start it again to use the new settings." in ui_page
                      and "The server is running on this Mac." in ui_page
-                     and "connectionRunning" in ui_page
+                     and "The running local server restarted with the new connection." in ui_page
+                     and "The running built-in viewer stopped. Press Open to use the new connection." in ui_page
+                     and "connectionRunning" not in ui_page
                      and 'summary.textContent = "Advanced"' in ui_page
                      and 'logBox.className = "server-log-details"' in ui_page
                      and 'logLabel.textContent = "Log"' in ui_page
@@ -6503,8 +6563,8 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                      and (conn_recent.get("conn-shop") or {}).get("connection") == "relay"
                      and (conn_recent.get("conn-shop") or {}).get("relay") is True
                      and (conn_recent.get("conn-other") or {}).get("connection") == "saved"
-                     and conn_profile_relay.get("mode") == "relay"
-                     and conn_profile_relay.get("template") == "relay"
+                     and conn_profile_relay.get("mode") == "files"
+                     and conn_profile_relay.get("template") == "files"
                      and conn_profile_saved.get("mode") == "files"
                      and conn_profile_saved.get("template") == "files"
                      and conn_open.get("server") == conn_file
@@ -6515,6 +6575,225 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                            conn_profile_saved, conn_relay_running,
                            conn_saved_running))[:240]):
             failures.append("site connection profile relay")
+        preserve_root = tmp / "connection-preserve-root"
+        preserve_site = preserve_root / "relay-shop"
+        preserve_site.mkdir(parents=True)
+        (preserve_site / "index.html").write_text("<h1>Preserve relay</h1>\n",
+                                                   encoding="utf-8")
+        (preserve_site / ".sitegrab").write_text(json.dumps({
+            "url": "https://origin.example/", "start": "index.html", "paths": {},
+        }), encoding="utf-8")
+        preserve_cookies = tmp / "preserve-relay-cookies.json"
+        preserve_cookies.write_text(json.dumps({"cookies": [{
+            "name": "sid", "value": "relay", "domain": "127.0.0.1",
+            "path": "/",
+        }]}), encoding="utf-8")
+        seen_live = []
+
+        class PreserveLiveServer(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_GET(self):
+                seen_live.append((self.path, self.headers.get("Cookie")))
+                body = b'{"preserved": true}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        preserve_live = ThreadingHTTPServer(("127.0.0.1", 0),
+                                           PreserveLiveServer)
+        preserve_live.daemon_threads = True
+        threading.Thread(target=preserve_live.serve_forever,
+                         daemon=True).start()
+        preserve_origin = "http://127.0.0.1:%d/" % preserve_live.server_address[1]
+        preserve_cookie_data = json.dumps({"cookies": [{
+            "name": "sid", "value": "relay", "domain": "127.0.0.1",
+            "path": "/",
+        }]})
+        preserve_app = webui_module.App(str(preserve_root))
+        preserve_app.servers = servers_module.ServerManager(
+            str(tmp / "connection-preserve-profiles"))
+        preserve = {}
+
+        def preserve_get(port, path):
+            try:
+                with urllib.request.urlopen(
+                        "http://127.0.0.1:%d%s" % (port, path),
+                        timeout=10) as response:
+                    return response.status, response.read()
+            except urllib.error.HTTPError as exc:
+                return exc.code, b""
+
+        def preserve_profile():
+            return next((item for item in
+                         preserve_app.servers_status().get("servers") or []
+                         if item.get("file") == preserve.get("file")), {})
+
+        try:
+            preserve_saved = preserve_app.save_server({
+                "name": "Relay shop", "template": "relay-auth", "mode": "relay",
+                "folder": str(preserve_site), "port": "0",
+                "start": "index.html", "spa": "no", "read_only": "no",
+                "cookies": str(preserve_cookies), "target": preserve_origin,
+                "command": "", "file": "", "site": "relay-shop",
+            })
+            preserve["file"] = (preserve_saved.get("saved") or {}).get("file") or ""
+            preserve["off"] = preserve_app.set_site_connection(
+                {"name": "relay-shop", "connection": "saved"})
+            preserve["marker_off"] = json.loads(
+                (preserve_site / ".sitegrab").read_text("utf-8"))
+            preserve["profile_off"] = preserve_profile()
+            servers_module.open_url = lambda url: True
+            preserve_start_off = preserve_app.start_server({"file": preserve["file"]})
+            off_entry = preserve_app.servers.running.get(preserve["file"]) or {}
+            preserve["off_status"], _ = preserve_get(off_entry.get("port", 0),
+                                                     "/live.json")
+            preserve["start_off_running"] = bool(
+                preserve_start_off.get("server", {}).get("running"))
+            preserve["running_off"] = off_entry.get("relay")
+            preserve_app.servers.stop(preserve["file"])
+            # A missing cookies file must not block saved-files mode.
+            preserve_cookies.unlink()
+            preserve["profile_missing"] = preserve_profile()
+            preserve_start_missing = preserve_app.start_server(
+                {"file": preserve["file"]})
+            preserve["missing_running"] = bool(
+                preserve_start_missing.get("server", {}).get("running"))
+            preserve_app.servers.stop(preserve["file"])
+            preserve_cookies.write_text(preserve_cookie_data, encoding="utf-8")
+            preserve["on"] = preserve_app.set_site_connection(
+                {"name": "relay-shop", "connection": "relay"})
+            preserve["marker_on"] = json.loads(
+                (preserve_site / ".sitegrab").read_text("utf-8"))
+            preserve["profile_on"] = preserve_profile()
+            preserve_open_on = preserve_app.open_target({
+                "target": "site-path", "path": str(preserve_site),
+                "start": "", "relay": False,
+            })
+            on_entry = preserve_app.servers.running.get(preserve["file"]) or {}
+            on_status, on_body = preserve_get(on_entry.get("port", 0),
+                                              "/first.json")
+            preserve["on_status"] = on_status
+            preserve["on_body"] = on_body
+            preserve["open_on"] = preserve_open_on
+            preserve["running_on"] = on_entry.get("relay")
+            preserve["seen_after_on"] = list(seen_live)
+            # Changing the choice restarts a running server at once.
+            preserve["off_running"] = preserve_app.set_site_connection(
+                {"name": "relay-shop", "connection": "saved"})
+            off_running_entry = preserve_app.servers.running.get(
+                preserve["file"]) or {}
+            preserve["off_running_relay"] = off_running_entry.get("relay")
+            preserve["off_running_status"], _ = preserve_get(
+                off_running_entry.get("port", 0), "/second.json")
+            preserve["seen_after_off"] = list(seen_live)
+            preserve["on_running"] = preserve_app.set_site_connection(
+                {"name": "relay-shop", "connection": "relay"})
+            on_running_entry = preserve_app.servers.running.get(
+                preserve["file"]) or {}
+            preserve["on_running_relay"] = on_running_entry.get("relay")
+            preserve["on_running_status"], on_running_body = preserve_get(
+                on_running_entry.get("port", 0), "/third.json")
+            preserve["on_running_body"] = on_running_body
+            preserve["seen_final"] = list(seen_live)
+            preserve["profile_final"] = preserve_profile()
+            preserve["marker_final"] = json.loads(
+                (preserve_site / ".sitegrab").read_text("utf-8"))
+        finally:
+            servers_module.open_url = real_server_open
+            preserve_app.close_viewers()
+            preserve_live.shutdown()
+            preserve_live.server_close()
+        profile_off = preserve.get("profile_off") or {}
+        profile_missing = preserve.get("profile_missing") or {}
+        profile_on = preserve.get("profile_on") or {}
+        profile_final = preserve.get("profile_final") or {}
+        kept = (profile_off.get("mode") == "relay"
+                and profile_off.get("template") == "relay-auth"
+                and profile_off.get("target") == preserve_origin
+                and profile_off.get("cookies") == str(preserve_cookies)
+                and profile_missing.get("error") == ""
+                and profile_on.get("target") == preserve_origin
+                and profile_on.get("cookies") == str(preserve_cookies)
+                and profile_final.get("target") == preserve_origin
+                and profile_final.get("cookies") == str(preserve_cookies))
+        if not check("Relay settings stay saved when the site relay is switched off and on",
+                     bool(preserve.get("file")) and kept
+                     and preserve.get("off", {}).get("site", {}).get("connection") == "saved"
+                     and preserve.get("marker_off", {}).get("connection") == "saved"
+                     and preserve.get("start_off_running") is True
+                     and preserve.get("running_off") is False
+                     and preserve.get("off_status") == 404
+                     and preserve.get("missing_running") is True
+                     and preserve.get("on", {}).get("site", {}).get("connection") == "relay"
+                     and preserve.get("marker_on", {}).get("connection") == "relay"
+                     and preserve.get("open_on", {}).get("server") == preserve.get("file")
+                     and preserve.get("running_on") is True
+                     and preserve.get("on_status") == 200
+                     and b'"preserved": true' in (preserve.get("on_body") or b"")
+                     and preserve.get("seen_after_on")
+                     and preserve.get("seen_after_on")[-1] == ("/first.json", "sid=relay")
+                     and preserve.get("off_running", {}).get("restarted") is True
+                     and preserve.get("off_running_relay") is False
+                     and preserve.get("off_running_status") == 404
+                     and preserve.get("seen_after_off") == preserve.get("seen_after_on")
+                     and preserve.get("on_running", {}).get("restarted") is True
+                     and preserve.get("on_running_relay") is True
+                     and preserve.get("on_running_status") == 200
+                     and b'"preserved": true' in (preserve.get("on_running_body") or b"")
+                     and preserve.get("seen_final", [])[-1] == ("/third.json", "sid=relay")
+                     and preserve.get("marker_final", {}).get("connection") == "relay",
+                     repr((profile_off, profile_missing.get("error"),
+                           preserve.get("off_running_relay"),
+                           preserve.get("off_running_status"),
+                           preserve.get("seen_after_on"),
+                           preserve.get("seen_after_off"),
+                           preserve.get("seen_final")))[:320]):
+            failures.append("site relay preserved settings")
+        viewer_switch_root = tmp / "connection-viewer-switch-root"
+        viewer_switch_site = viewer_switch_root / "viewer-shop"
+        viewer_switch_site.mkdir(parents=True)
+        (viewer_switch_site / "index.html").write_text("<h1>Viewer switch</h1>\n",
+                                                       encoding="utf-8")
+        (viewer_switch_site / ".sitegrab").write_text(json.dumps({
+            "url": "https://viewer-switch.example/", "start": "index.html",
+            "paths": {},
+        }), encoding="utf-8")
+        viewer_switch_app = webui_module.App(str(viewer_switch_root))
+        viewer_switch_app.servers = servers_module.ServerManager(
+            str(tmp / "connection-viewer-switch-profiles"))
+        real_webui_open = webui_module.open_url
+        webui_module.open_url = lambda url: True
+        try:
+            viewer_switch_app.set_site_connection(
+                {"name": "viewer-shop", "connection": "relay"})
+            viewer_switch_open = viewer_switch_app.open_target({
+                "target": "site-path", "path": str(viewer_switch_site),
+                "start": "",
+            })
+            viewer_keys_before = list(viewer_switch_app.viewers.keys())
+            viewer_switch_off = viewer_switch_app.set_site_connection(
+                {"name": "viewer-shop", "connection": "saved"})
+            viewer_keys_after = list(viewer_switch_app.viewers.keys())
+            viewer_switch_recent = next(
+                (item for item in viewer_switch_app.recent().get("sites") or []
+                 if item.get("name") == "viewer-shop"), {})
+        finally:
+            webui_module.open_url = real_webui_open
+            viewer_switch_app.close_viewers()
+        if not check("Built-in viewer stops when the relay choice changes",
+                     viewer_switch_open.get("ok") is True
+                     and len(viewer_keys_before) == 1
+                     and viewer_keys_before[0][1] is True
+                     and viewer_switch_off.get("stopped_viewer") is True
+                     and viewer_keys_after == []
+                     and viewer_switch_recent.get("connection") == "saved",
+                     repr((viewer_keys_before, viewer_switch_off,
+                           viewer_keys_after))[:240]):
+            failures.append("built-in viewer relay switch")
         conn_no_url = conn_root / "conn-no-url"
         conn_no_url.mkdir()
         (conn_no_url / "index.html").write_text("<h1>No address</h1>\n",
@@ -6727,65 +7006,127 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
                      repr((legacy_sites, legacy_flags))[:240]):
             failures.append("settings older sites")
 
-        multi_root = tmp / "settings-multi-root"
-        multi_site = multi_root / "multi-site"
-        multi_site.mkdir(parents=True)
-        (multi_site / "index.html").write_text("<h1>Multi home</h1>\n", encoding="utf-8")
-        (multi_site / "other.html").write_text("<h1>Multi other</h1>\n", encoding="utf-8")
-        (multi_site / ".sitegrab").write_text(json.dumps({
-            "url": "https://multi.example/", "start": "index.html", "paths": {},
-        }), encoding="utf-8")
-        multi_app = webui_module.App(str(multi_root))
-        multi_manager = servers_module.ServerManager(str(tmp / "settings-multi-profiles"))
-        multi_first = multi_manager.save({
-            "name": "Multi index", "template": "files", "mode": "files",
-            "folder": str(multi_site), "port": "0", "start": "index.html",
+        multi = AmbiguousProfileSite(tmp)
+        multi_initial = multi.recent()
+        multi_refused = multi.attempt(lambda: multi.app.open_target({
+            "target": "site-path", "path": str(multi.site), "start": "",
+        }))
+        multi_profiles_before = multi.profiles()
+        multi_marker_before = multi.marker()
+        multi_start_error = multi.attempt(lambda: multi.app.set_site_start({
+            "name": "multi-site", "start": "third.html"}))
+        multi_conn_error = multi.attempt(lambda: multi.app.set_site_connection({
+            "name": "multi-site", "connection": "relay"}))
+        multi_save_error = multi.attempt(lambda: multi.app.save_server(dict(
+            servers_module.profile_values(multi.first, start="third.html"),
+            site="multi-site")))
+        multi_new_error = multi.attempt(lambda: multi.app.save_server({
+            "name": "Multi new", "template": "files", "mode": "files",
+            "folder": str(multi.site), "port": "0", "start": "index.html",
             "spa": "no", "read_only": "no", "cookies": "", "target": "",
-            "command": "", "file": "",
-        })
-        multi_second = multi_manager.save({
-            "name": "Multi other", "template": "files", "mode": "files",
-            "folder": str(multi_site), "port": "0", "start": "other.html",
-            "spa": "no", "read_only": "no", "cookies": "", "target": "",
-            "command": "", "file": "",
-        })
-        multi_app.servers = multi_manager
-        multi_initial = next((item for item in multi_app.recent().get("sites") or []
-                              if item.get("name") == "multi-site"), {})
-        multi_refused = ""
+            "command": "", "file": "", "site": "multi-site",
+        }))
+        multi_move_error = multi.attempt(lambda: multi.app.save_server(dict(
+            servers_module.profile_values(multi.first, folder=str(multi.other),
+                                          start="third.html"),
+            site="multi-site")))
+        multi_profiles_after = multi.profiles()
+        multi_marker_after = multi.marker()
+        if not check("Several profiles need a selection before start page or connection changes",
+                     "Choose one under Advanced" in multi_start_error
+                     and "Choose one under Advanced" in multi_conn_error
+                     and "Choose one under Advanced" in multi_save_error
+                     and "Choose one under Advanced" in multi_new_error
+                     and multi_profiles_after == multi_profiles_before
+                     and multi_marker_after == multi_marker_before
+                     and all(start != "third.html"
+                             for _folder, start in multi_profiles_after.values()),
+                     repr((multi_start_error, multi_conn_error, multi_save_error,
+                           multi_new_error, multi_profiles_before,
+                           multi_profiles_after, multi_marker_after))[:320]):
+            failures.append("settings multiple profiles require selection")
+        if not check("A matching profile cannot move without a selection",
+                     "Choose one under Advanced" in multi_move_error
+                     and multi_profiles_after == multi_profiles_before,
+                     repr((multi_move_error, multi_profiles_before,
+                           multi_profiles_after))[:280]):
+            failures.append("settings matching profile move requires selection")
+        multi_relay_calls = []
+        real_multi_start = multi.manager.start
+        multi.manager.start = (
+            lambda file_name, relay=None:
+            multi_relay_calls.append((file_name, relay))
+            or {"file": file_name, "relay": relay})
         try:
-            multi_app.open_target({
-                "target": "site-path", "path": str(multi_site), "start": "",
-            })
-        except ValueError as exc:
-            multi_refused = str(exc)
-        multi_choice = multi_app.select_site_server(
-            {"site": "multi-site", "file": multi_first["file"]})
-        multi_selected = next((item for item in multi_app.recent().get("sites") or []
-                               if item.get("name") == "multi-site"), {})
+            multi.app.start_server({"file": multi.first["file"]})
+            webui_module._set_site_connection(str(multi.site), "relay")
+            multi.app.start_server({"file": multi.first["file"]})
+            webui_module._set_site_connection(str(multi.site), "saved")
+            multi.app.start_server({"file": multi.second["file"]})
+        finally:
+            multi.manager.start = real_multi_start
+            multi.write_marker(multi_marker_before)
+        if not check("A profile start honors the site connection choice with ambiguous profiles",
+                     multi_relay_calls == [(multi.first["file"], None),
+                                           (multi.first["file"], True),
+                                           (multi.second["file"], False)]
+                     and multi.marker() == multi_marker_before,
+                     repr((multi_relay_calls, multi.marker()))[:280]):
+            failures.append("settings ambiguous profile start relay choice")
+        multi_choice = multi.app.select_site_server(
+            {"site": "multi-site", "file": multi.first["file"]})
+        multi_selected = multi.recent()
         multi_urls = []
         servers_module.open_url = lambda url: multi_urls.append(url) or True
         try:
-            multi_open = multi_app.open_target({
-                "target": "site-path", "path": str(multi_site), "start": "",
+            multi_open = multi.app.open_target({
+                "target": "site-path", "path": str(multi.site), "start": "",
             })
         finally:
             servers_module.open_url = real_server_open
-            multi_app.close_viewers()
+            multi.app.close_viewers()
         if not check("Several existing profiles let the user choose one",
                      not multi_initial.get("server_file")
                      and multi_initial.get("server_ambiguous") is True
                      and multi_initial.get("server_choices") == 2
                      and "Several server profiles" in multi_refused
-                     and multi_choice.get("site", {}).get("server_file") == multi_first["file"]
-                     and multi_selected.get("server_file") == multi_first["file"]
+                     and multi_choice.get("site", {}).get("server_file") == multi.first["file"]
+                     and multi_selected.get("server_file") == multi.first["file"]
                      and multi_selected.get("server_ambiguous") is False
-                     and multi_open.get("server") == multi_first["file"]
+                     and multi_open.get("server") == multi.first["file"]
                      and bool(multi_urls)
                      and multi_urls[-1].endswith("/index.html"),
                      repr((multi_initial, multi_refused, multi_choice.get("site"),
                            multi_selected, multi_open, multi_urls))[:240]):
             failures.append("settings multiple profiles")
+        multi_start_saved = multi.app.set_site_start(
+            {"name": "multi-site", "start": "third.html"})
+        multi_starts_after = multi.starts()
+        if not check("A selected profile accepts start page changes",
+                     multi_start_saved.get("site", {}).get("start") == "third.html"
+                     and multi_starts_after.get(multi.first["file"]) == "third.html"
+                     and multi_starts_after.get(multi.second["file"]) == "other.html",
+                     repr((multi_start_saved.get("site"),
+                           multi_starts_after))[:240]):
+            failures.append("settings selected profile start change")
+        stale_marker = json.loads(multi.marker())
+        stale_marker["server"] = "missing.server"
+        multi.write_marker(json.dumps(stale_marker))
+        stale_starts_before = multi.starts()
+        stale_error = multi.attempt(lambda: multi.app.set_site_start({
+            "name": "multi-site", "start": "index.html"}))
+        stale_starts_after = multi.starts()
+        stale_marker_after = json.loads(multi.marker())
+        stale_site = multi.recent()
+        if not check("A stale server choice still requires a profile selection",
+                     "Choose one under Advanced" in stale_error
+                     and stale_site.get("server_ambiguous") is True
+                     and stale_starts_after == stale_starts_before
+                     and stale_marker_after.get("server") == "missing.server"
+                     and stale_marker_after.get("preferred_start") == "third.html",
+                     repr((stale_error, stale_site, stale_starts_before,
+                           stale_starts_after, stale_marker_after))[:280]):
+            failures.append("settings stale profile selection")
 
         print("\nChrome render default")
         failures.extend(render_mode_checks.run(tmp, check))
