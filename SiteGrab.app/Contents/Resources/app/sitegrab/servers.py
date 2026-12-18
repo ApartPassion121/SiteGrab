@@ -1259,7 +1259,8 @@ class ServerManager:
         self.lock = threading.RLock()
 
     def profiles(self):
-        return load_profiles(self.directory)
+        with self.lock:
+            return load_profiles(self.directory)
 
     def profile(self, file_name):
         for profile in self.profiles():
@@ -1268,10 +1269,11 @@ class ServerManager:
         raise ValueError("That server is not in the list.")
 
     def save(self, values):
-        profile = parse_values(values)
-        if profile.get("errors"):
-            raise ValueError(profile.get("error") or "The server fields are not valid.")
-        return save_profile(profile, self.directory)
+        with self.lock:
+            profile = parse_values(values)
+            if profile.get("errors"):
+                raise ValueError(profile.get("error") or "The server fields are not valid.")
+            return save_profile(profile, self.directory)
 
     def using_folder(self, folder):
         """Saved servers that use this folder or a folder inside it."""
@@ -1334,10 +1336,11 @@ class ServerManager:
 
     def adopt_folder(self, file_name, folder):
         """Point a saved profile at its moved folder and keep its settings."""
-        profile = self.profile(file_name)
-        wanted = os.path.abspath(os.path.expanduser(str(folder or "")))
-        self.save(profile_values(profile, folder=wanted))
-        return self.profile(profile.get("file"))
+        with self.lock:
+            profile = self.profile(file_name)
+            wanted = os.path.abspath(os.path.expanduser(str(folder or "")))
+            self.save(profile_values(profile, folder=wanted))
+            return self.profile(profile.get("file"))
 
     def profile_for_folder(self, folder, preferred=""):
         """The saved server for this exact folder, or None.
@@ -1384,7 +1387,8 @@ class ServerManager:
 
     def delete(self, file_name):
         self.stop(file_name)
-        return delete_profile(file_name, self.directory)
+        with self.lock:
+            return delete_profile(file_name, self.directory)
 
     def _prune_dead(self):
         """Drop entries whose program stopped, and remove their leftovers."""

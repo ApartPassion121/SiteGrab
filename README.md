@@ -840,6 +840,7 @@ sitegrab/paths.py     URL to file path mapping
 sitegrab/serve.py     local viewer server
 sitegrab/search.py    saved-site word list and viewer search box
 sitegrab/servers.py   server templates, check and local server manager
+sitegrab/site_profiles.py  saved-site settings and server profile rule
 sitegrab/code_runner.py  Custom code sandbox and limits
 sitegrab/templates/   plain text server templates
 sitegrab/ai.py        optional AI field fill and key storage
@@ -848,6 +849,9 @@ sitegrab/preferences.py  app-wide settings shared by all sites
 sitegrab/interactive.py  find exercise tests and rewrite their forms
 sitegrab/java_runner.py  compile and run Java tests in a sandbox
 sitegrab/webui.py     local web interface server
+sitegrab/webui_fields.py  request field checks for the web interface
+sitegrab/webui_sites.py  saved-site state and actions
+sitegrab/webui_servers.py  local server profile actions
 sitegrab/webui_assets.py  load and join the page files
 sitegrab/ui/          page markup, style and browser script
 pyproject.toml        package metadata and command

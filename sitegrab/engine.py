@@ -23,7 +23,7 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 from urllib.request import Request
 from urllib.robotparser import RobotFileParser
 
-from . import buildmap, compression, interactive, jsparse, paths, render, rewrite, servers, sitemaps, tls
+from . import buildmap, compression, interactive, jsparse, paths, render, rewrite, servers, site_profiles, sitemaps, tls
 from . import search as searchmod
 
 DEFAULT_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -666,14 +666,7 @@ class Crawler:
                 except Exception as exc:  # a resume is a hint, not a failure
                     self._log("warn", "Could not record all pages that scripts "
                                       "or manifests name: %s" % exc)
-            marker_path = os.path.join(self.site_dir, paths.MARKER_NAME)
             try:
-                old_marker = {}
-                try:
-                    with open(marker_path, encoding="utf-8") as handle:
-                        old_marker = json.load(handle)
-                except (OSError, ValueError):
-                    old_marker = {}
                 with self._lock:
                     saved_paths = dict(self._paths)
                 marker = {
@@ -684,8 +677,7 @@ class Crawler:
                 }
                 if self._readonly:
                     marker["read_only"] = True
-                marker.update(paths.marker_settings(old_marker))
-                paths.write_site_marker(self.site_dir, marker)
+                site_profiles.write_download_marker(self.site_dir, marker)
             except (OSError, ValueError):
                 pass
             try:

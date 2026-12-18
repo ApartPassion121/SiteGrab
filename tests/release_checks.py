@@ -125,7 +125,13 @@ def run(root, check):
             "sitegrab/ui/app_ai.js",
             "sitegrab/ui/app_events.js",
             "sitegrab/webui_assets.py",
+            "sitegrab/webui_fields.py",
+            "sitegrab/webui_sites.py",
+            "sitegrab/webui_servers.py",
+            "sitegrab/site_profiles.py",
             "tests/webui_checks.py",
+            "tests/profile_checks.py",
+            "tests/site_settings_checks.py",
             "tests/release_checks.py",
             "macapp/release.py",
         }
