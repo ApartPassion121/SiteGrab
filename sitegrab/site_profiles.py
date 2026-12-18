@@ -1,9 +1,9 @@
-"""Saved-site settings and the rule for several matching server profiles.
+"""Saved-site marker settings, profile selection, and server start connection.
 
 The site marker file keeps the connection choice and the selected server
-profile. This module owns the shared marker helpers and the selection rule,
-so other parts of SiteGrab can use them without the web interface. The local
-server actions apply the chosen connection when they start a server.
+profile. This module provides marker helpers, the selection rule, and the
+connection choice for starting a server. The local web interface decides
+when to start a server.
 """
 
 from __future__ import annotations
@@ -122,6 +122,17 @@ def is_saved_site(path):
                for name in ("index.html", "index.htm"))
 
 
+def saved_site_folder(folder):
+    """The absolute path when this is an existing saved site, or ""."""
+    text = str(folder or "").strip()
+    if not text:
+        return ""
+    path = os.path.abspath(os.path.expanduser(text))
+    if not os.path.isdir(path) or not is_saved_site(path):
+        return ""
+    return path
+
+
 def set_site_server_file(site_dir, file_name):
     """Save the selected server profile file for this saved site."""
     with marker_lock():
@@ -143,14 +154,36 @@ def site_connection_choice(marker):
     return ""
 
 
-def site_connection(site_dir, profile=None):
-    """Return "relay" or "saved" for this saved site."""
-    choice = site_connection_choice(site_marker(site_dir))
+def _connection_from_marker(marker, profile=None):
+    choice = site_connection_choice(marker)
     if choice:
         return choice
     if profile and profile.get("mode") == "relay":
         return "relay"
     return "saved"
+
+
+def site_connection(site_dir, profile=None):
+    """Return "relay" or "saved" for this saved site."""
+    return _connection_from_marker(site_marker(site_dir), profile)
+
+
+def server_start_connection(file_name, profile):
+    """The saved-site relay setting for starting a server, or None.
+
+    True means relay, False means saved files, and None means the saved-site
+    choice does not govern this start.
+    """
+    if profile.get("mode") not in ("files", "relay"):
+        return None
+    folder = saved_site_folder(profile.get("folder"))
+    if not folder:
+        return None
+    marker = site_marker(folder)
+    selected = str(marker.get("server") or "").strip()
+    if selected and selected != file_name:
+        return None
+    return _connection_from_marker(marker, profile) == "relay"
 
 
 def set_site_connection(site_dir, connection):

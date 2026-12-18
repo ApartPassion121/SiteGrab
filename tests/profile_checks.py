@@ -200,7 +200,7 @@ def _check_relay_choice(tmp, results):
             multi.write_marker(marker_before)
         results.expect(
             "A profile start honors the site connection choice with ambiguous profiles",
-            calls == [(multi.first_file, None),
+            calls == [(multi.first_file, False),
                       (multi.first_file, True),
                       (multi.second_file, False),
                       (multi.first_file, True),
@@ -293,7 +293,15 @@ def _check_standalone_policy(tmp, results):
     )
     site_profiles_module.set_site_server_file(site_dir, first["file"])
     selected = site_profiles_module.SiteProfilePolicy(site_dir, manager)
+    first_default = site_profiles_module.server_start_connection(
+        first["file"], first)
+    relay_default = site_profiles_module.server_start_connection(
+        first["file"], dict(first, mode="relay"))
     site_profiles_module.set_site_connection(site_dir, "relay")
+    first_choice = site_profiles_module.server_start_connection(
+        first["file"], first)
+    second_choice = site_profiles_module.server_start_connection(
+        second["file"], second)
     results.expect(
         "The site profile policy works without the web interface",
         policy.ambiguous is True and policy.chosen is None
@@ -301,8 +309,11 @@ def _check_standalone_policy(tmp, results):
         and "Several server profiles" in errors[1]
         and "Choose one under Advanced" in errors[2]
         and selected.ambiguous is False
-        and (selected.chosen or {}).get("file") == first["file"],
-        repr((policy.ambiguous, errors, selected.chosen))[:280])
+        and (selected.chosen or {}).get("file") == first["file"]
+        and first_default is False and relay_default is True
+        and first_choice is True and second_choice is None,
+        repr((policy.ambiguous, errors, selected.chosen, first_default,
+              relay_default, first_choice, second_choice))[:280])
 
 
 def _check_site_state_lock(tmp, results):

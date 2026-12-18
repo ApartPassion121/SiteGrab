@@ -24,15 +24,14 @@ class ServerActions:
         root = os.path.realpath(self.out_root)
 
         def add(folder):
-            if not folder:
+            real = site_profiles.saved_site_folder(folder)
+            if not real:
                 return
+            real = os.path.realpath(real)
             try:
-                real = os.path.realpath(os.path.expanduser(str(folder)))
                 if os.path.commonpath([root, real]) != root:
                     return
             except ValueError:
-                return
-            if not os.path.isdir(real) or not site_profiles.is_saved_site(real):
                 return
             if real not in found:
                 found.append(real)
@@ -128,28 +127,11 @@ class ServerActions:
             }
             return result
 
-    def _server_relay_choice(self, file_name, profile):
-        """The saved site's connection choice for its linked server profile."""
-        if profile.get("mode") not in ("files", "relay"):
-            return None
-        folder = str(profile.get("folder") or "").strip()
-        if not folder:
-            return None
-        folder = os.path.abspath(os.path.expanduser(folder))
-        if not os.path.isdir(folder) or not site_profiles.is_saved_site(folder):
-            return None
-        selected = site_profiles.site_server_file(folder)
-        if selected and selected != file_name:
-            return None
-        choice = site_profiles.site_connection_choice(
-            site_profiles.site_marker(folder))
-        return (choice == "relay") if choice else None
-
     def start_server(self, payload):
         file_name = str(payload.get("file") or "")
         with self._site_state_lock():
             profile = self.servers.profile(file_name)
-            relay = self._server_relay_choice(file_name, profile)
+            relay = site_profiles.server_start_connection(file_name, profile)
         result = self.servers.start(file_name, relay=relay)
         status = self.servers.status()
         status["server"] = result
