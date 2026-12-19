@@ -12,9 +12,10 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
-from . import __app_name__, __version__, ai, code_runner, preferences, render, servers
+from . import (__app_name__, __version__, ai, changes, code_runner, preferences,
+               render, servers, webui_report)
 from .webui_assets import PAGE
 from .webui_fields import (number as _number, patterns as _patterns,
                            selected_pages as _selected_pages)
@@ -419,9 +420,44 @@ class App(SavedSiteActions, ServerActions):
                 with self.lock:
                     self.discovery = found
             else:
+                if action == "download":
+                    try:
+                        changes.ensure_baseline(crawler.site_dir,
+                                                url=crawler.start_url)
+                    except Exception as exc:
+                        self.add_log("warn", "Could not save the first text snapshot: %s"
+                                     % exc)
                 result = crawler.run()
+                data = result.to_dict()
+                if action == "download" and not result.stopped:
+                    try:
+                        captured = changes.capture_site(result.site_dir,
+                                                        url=crawler.start_url)
+                        if captured.get("report") is not None:
+                            data["change_report"] = changes.brief_report(captured["report"])
+                            summary = captured["report"].get("summary") or {}
+                            self.add_log(
+                                "info",
+                                "Change report: %d added, %d removed, %d changed."
+                                % (int(summary.get("added") or 0),
+                                   int(summary.get("removed") or 0),
+                                   int(summary.get("changed") or 0)))
+                        elif not captured.get("enabled"):
+                            data["change_report"] = {"available": False,
+                                                      "enabled": False}
+                        elif captured.get("saved"):
+                            data["change_report"] = {
+                                "available": False,
+                                "snapshot": captured.get("snapshot") or {},
+                            }
+                        else:
+                            data["change_report"] = {"available": False}
+                    except Exception as exc:
+                        self.add_log("warn", "Could not save the text snapshot: %s" % exc)
+                        data["change_report"] = {"available": False,
+                                                  "error": str(exc)}
                 with self.lock:
-                    self.result = result.to_dict()
+                    self.result = data
                 report = skip_report(result.skip_reasons)
                 if result.already_saved:
                     self.add_log("info", "Up to date: %d files checked, none changed. %s"
@@ -765,6 +801,34 @@ def make_handler(app):
         def _reject(self, code, message):
             self._json({"error": message}, code)
 
+        def _send_report(self):
+            query = parse_qs(urlsplit(self.path).query)
+            key = (query.get("key") or [""])[0] or self.headers.get("X-SiteGrab") or ""
+            if not secrets.compare_digest(key, app.token):
+                self._reject(403, "This page is not allowed. Reload the SiteGrab page.")
+                return
+            site = str((query.get("site") or [""])[0] or "").strip()
+            from_id = str((query.get("from") or [""])[0] or "").strip()
+            to_id = str((query.get("to") or [""])[0] or "").strip()
+            theme = str((query.get("theme") or ["system"])[0] or "system").lower()
+            if theme not in ("light", "dark"):
+                theme = "system"
+            try:
+                report = app.snapshot_report({
+                    "name": site, "from": from_id, "to": to_id,
+                }).get("report") or {}
+                body = webui_report.page(site, report, theme=theme).encode("utf-8")
+                self._send(200, "text/html; charset=utf-8", body)
+            except (ValueError, re.error) as exc:
+                body = webui_report.page(site, None, error=str(exc),
+                                         theme=theme).encode("utf-8")
+                self._send(400, "text/html; charset=utf-8", body)
+            except Exception as exc:
+                body = webui_report.page(
+                    site, None, error="SiteGrab could not build this report: %s" % exc,
+                    theme=theme).encode("utf-8")
+                self._send(500, "text/html; charset=utf-8", body)
+
         def do_GET(self):
             if not self._host_ok():
                 self._reject(403, "Bad host header.")
@@ -776,6 +840,9 @@ def make_handler(app):
                 return
             if path == "/favicon.ico":
                 self._send(204, "image/x-icon", b"")
+                return
+            if path == "/report":
+                self._send_report()
                 return
             if not self._token_ok():
                 self._reject(403, "This page is not allowed. Reload the SiteGrab page.")
@@ -842,6 +909,12 @@ def make_handler(app):
                     self._json(app.open_target(payload))
                 elif path == "/api/recent/delete":
                     self._json(app.delete_site(payload))
+                elif path == "/api/recent/search":
+                    self._json(app.search_library(payload))
+                elif path == "/api/recent/rebuild-index":
+                    self._json(app.rebuild_library_index(payload))
+                elif path == "/api/recent/open":
+                    self._json(app.open_library_page(payload))
                 elif path == "/api/recent/connection":
                     self._json(app.set_site_connection(payload))
                 elif path == "/api/recent/start":
@@ -852,6 +925,12 @@ def make_handler(app):
                     self._json(app.save_site_update(payload))
                 elif path == "/api/recent/update":
                     self._json(app.update_site(payload))
+                elif path == "/api/recent/snapshots/compare":
+                    self._json(app.snapshot_report(payload))
+                elif path == "/api/recent/snapshots/toggle":
+                    self._json(app.toggle_site_snapshots(payload))
+                elif path == "/api/recent/snapshots/delete":
+                    self._json(app.delete_site_snapshots(payload))
                 elif path == "/api/preferences":
                     self._json(app.save_preferences(payload))
                 elif path == "/api/folder":

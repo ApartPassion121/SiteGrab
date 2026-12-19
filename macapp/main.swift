@@ -8,6 +8,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
     private var webView: WKWebView!
     private var toolbarController: ToolbarController?
+    private var reportSheet: ReportSheetController?
     private var webViewCoordinator: WebViewCoordinator!
 
     private lazy var backend: BackendServiceController = makeBackendController()
@@ -33,7 +34,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         if let icon = NSImage(contentsOf: resourcesURL.appendingPathComponent("AppIcon.icns")) {
             NSApp.applicationIconImage = icon
         }
-        AppMenu.install(appDisplayName: appDisplayName)
+        AppMenu.install(appDisplayName: appDisplayName, searchTarget: self,
+                        searchAction: #selector(searchSavedPages(_:)))
         buildMainWindow()
         window.makeKeyAndOrderFront(nil)
         if #available(macOS 14.0, *) {
@@ -114,6 +116,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             backendURL: { [weak self] in self?.backend.serverURL },
             isBackendRunning: { [weak self] in self?.backend.phase == .running },
             showLoadError: { [weak self] error in self?.showLoadErrorPage(error) },
+            openReport: { [weak self] relative in self?.showReportSheet(relative) },
             presentAlert: { [weak self] alert, completion in
                 guard let self = self else {
                     completion(alert.runModal())
@@ -149,6 +152,22 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         window.contentView = webView
         updateControls()
+    }
+
+    @objc func searchSavedPages(_ sender: Any?) {
+        guard backend.phase == .running else { return }
+        let script = """
+        (function () {
+          var nav = document.getElementById('nav-library');
+          if (nav) { nav.click(); }
+          var input = document.getElementById('library-search');
+          if (!input) { return false; }
+          input.focus();
+          if (input.select) { input.select(); }
+          return document.activeElement === input;
+        })()
+        """
+        webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
     // MARK: - Controls and service actions
@@ -225,6 +244,22 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         let html = StatusPage.html(title: title, message: message, detail: detail,
                                    linkTitle: linkTitle, linkHref: linkHref, busy: busy)
         webView.loadHTMLString(html, baseURL: nil)
+    }
+
+    private func showReportSheet(_ relative: String) {
+        guard relative.hasPrefix("/report?"), let base = backend.serverURL,
+              let url = URL(string: relative, relativeTo: base)?.absoluteURL,
+              url.scheme == base.scheme, url.host == base.host,
+              url.port == base.port else { return }
+        if let sheet = reportSheet {
+            sheet.update(url: url)
+            return
+        }
+        let sheet = ReportSheetController(parent: window, url: url) { [weak self] in
+            self?.reportSheet = nil
+        }
+        reportSheet = sheet
+        sheet.show()
     }
 
     private func presentAlert(_ alert: NSAlert,

@@ -42,7 +42,9 @@ stops the local SiteGrab service. This stops a running download, the open
 saved-site servers, and Custom code. **Start** starts the service again.
 To quit, press Command-Q, or choose **SiteGrab** > **Quit SiteGrab**. Quit
 also stops the service. The **Quit SiteGrab** button at the bottom of the
-page asks to quit the app too.
+page asks to quit the app too. To search saved pages, choose **Edit** >
+**Search Saved Pages…** or press Command-Shift-F. SiteGrab opens
+**Saved sites** and puts the cursor in the search box.
 
 SiteGrab needs Python 3.9 or newer. The app looks for Python in the usual
 places: Homebrew, python.org, Apple's developer tools, and `/usr/bin`. If
@@ -273,12 +275,16 @@ JavaScript modules and `fetch()` on `file://` pages. The server stops
 when you quit SiteGrab.
 
 **Saved sites** is your library. Each card shows the site name, its
-original address, size and last updated date. Use **Search saved sites**
-to filter the list, or sort by **Last updated**, **Name** or **Size**. Each
-card has **Open**, **Settings**, **Update** and **More**. **Show folder**
-and **Delete** are inside **More**. **Delete** asks first and names the
-folder. It removes only that site's folder and its files. It cannot be
-undone. It does not touch other folders.
+original address, size and last updated date. Use **Search saved pages**
+to search every saved page in every saved site. Each result shows the
+site, page title and a short excerpt with your words marked. Press a
+result to open that page. Clear the search box to see the site cards
+again. Sort the cards by **Last updated**, **Name** or **Size**. Use
+**Rebuild index** to read all saved pages again after changing saved
+files by hand. Each card has **Open**, **Settings**, **Update** and
+**More**. **Show folder** and **Delete** are inside **More**. **Delete**
+asks first and names the folder. It removes only that site's folder and
+its files. It cannot be undone. It does not touch other folders.
 
 If a saved local server uses that folder, SiteGrab shows it in the question
 before you confirm. A running server stops before the folder is removed.
@@ -351,33 +357,51 @@ press Control-C.
 
 ### Search inside a saved site
 
-When SiteGrab saves a site, it also makes a small word list in the
-`.sitegrab-search.json` file in that folder. The list has the title and
-the different words of each saved HTML page. It skips common words such
-as `the` and `and`, and it does not read words in scripts or styles.
-For text without spaces, such as Chinese or Japanese, the list keeps
-pairs of characters.
+When SiteGrab saves a site, it also makes an index in the
+`.sitegrab-search.json` file in that folder. The index has the title, a
+short text copy and the different words of each saved HTML page. It skips
+common words such as `the` and `and`, and it does not read words in
+scripts, styles or elements marked hidden in the HTML. For text without
+spaces, such as Chinese or Japanese, the list keeps pairs of characters.
+
+Saved sites uses one search box for every saved site. Type one or more
+words in **Search saved pages**. The start of a word also matches, so
+`comp` finds `computer`. All words must be in the same page. Each result
+shows the site, page title and a short excerpt around the matched words,
+with the matched words marked. Press a result to open that exact page in
+the viewer or linked server. The site list uses the same index, and
+**Rebuild index** builds every site's index again. SiteGrab builds a
+missing or older index on the first search.
 
 When you open a saved site with **Open site** or `sitegrab serve`, each
-page shows a search box at the bottom right. Type one or more words. The
-viewer shows the saved pages that have all of them. The start of a word
-also matches, so `comp` finds `computer`. Click a result to open that page.
+page shows a search box at the bottom right. The viewer shows the saved
+pages that have all of your words. Click a result to open that page.
 
-Search uses only the word list in the saved folder. It runs on this Mac
+Search uses only the index files in the saved folders. It runs on this Mac
 and needs no internet connection.
 
 - Search looks at saved HTML pages only. It does not search PDF files,
-  images, sounds or other files.
+  images, sounds or other files. The list omits pages whose last update
+  found them gone from the site.
+- The index updates after each download. **Rebuild index** is for changes
+  made outside SiteGrab, or to repair an index.
 - A page keeps up to 1,000 different words. A very long page can miss
-  some words after the first 1,000.
-- The search box is part of the viewer. A page opened directly as a
-  `file://` address has no search box.
+  some words after the first 1,000. To keep disk use bounded, a page
+  keeps up to 12,000 characters of text and a site keeps up to 1,500,000
+  characters of text. Each site's index file is capped at 32 MB. If an
+  index would be larger, SiteGrab first leaves out some stored page text,
+  then leaves out pages at the end of the sorted list. Library search
+  shows at most 50 results at a time.
+- The search box inside the viewer is part of the viewer. A page opened
+  directly as a `file://` address has no search box. The viewer reply
+  leaves out the stored page text; it sends only titles and words.
 - To let the search box run, the viewer removes the page's own
   `Content-Security-Policy` meta tag from the reply. The saved file on
   disk does not change.
-- An older saved site with no word list shows a message in the search box.
-  Save the site again to make its word list. SiteGrab also adds pages that
-  were already saved and have no words yet.
+- An older saved site with no index shows a message in the viewer search
+  box. Save the site again, or use **Rebuild index** in **Saved sites**,
+  to make its index. SiteGrab also adds pages that were already saved and
+  have no words yet.
 
 ### Fill missing files from the live site
 
@@ -745,6 +769,37 @@ address, its local file, its status, and the server's `ETag` and
 - A folder from an older SiteGrab has no manifest. It is downloaded once
   more, then the manifest is made.
 
+## Change reports and snapshots
+
+The app keeps a small text history for each saved site, so an update can
+tell you what changed instead of only saying that files were replaced.
+
+- After a download or **Update** finishes, SiteGrab saves a compressed
+  text-only snapshot in the hidden `.sitegrab-snapshots` folder inside the
+  site folder. It holds the title and text of each saved page, and skips
+  scripts, styles and elements marked hidden in the HTML. It does not keep
+  pictures or page markup. Text that only a style sheet hides can still be
+  in a snapshot.
+- The next update compares the new snapshot with the one before it. The
+  report lists pages added, removed and changed. For a changed page it
+  shows the old and new words side by side.
+- The **Change report** card appears in **Saved sites** and in the site's
+  settings. It shows the latest result. Choose any two saved dates and
+  press **Open report**. The browser app opens the report in a new tab.
+  The Mac app opens it in a sheet with a **Done** button.
+- Snapshots are on by default and limited. SiteGrab keeps the newest 5
+  snapshots for a site, up to 16 MB in total. Older snapshots are removed
+  when a new one passes the limit. Page text is capped per page and per
+  snapshot so a very large site cannot use too much space.
+- Clear **Keep text snapshots** in the report card to stop new snapshots
+  for a site. Existing snapshots stay until you press **Delete snapshots**.
+  Deleting snapshots also removes the reports that use them.
+- To make the first comparison for an older saved site, SiteGrab saves a
+  baseline snapshot before its next update.
+- Ads, dates, counters and rotating banners can change on every update.
+  The report compares page text, so these can appear as changes.
+- `sitegrab` in Terminal does not create snapshots or change reports.
+
 ## Notes and limits
 
 - Without Chrome render (clear the tick in the app, or leave out
@@ -838,7 +893,8 @@ sitegrab/jsparse.py   small JavaScript tokenizer and address reader
 sitegrab/cssparse.py  small CSS tokenizer and address reader
 sitegrab/paths.py     URL to file path mapping
 sitegrab/serve.py     local viewer server
-sitegrab/search.py    saved-site word list and viewer search box
+sitegrab/search.py    saved-site index, library search and viewer search box
+sitegrab/changes.py   compressed text snapshots and change reports
 sitegrab/servers.py   server templates, check and local server manager
 sitegrab/site_profiles.py  saved-site settings and server profile rule
 sitegrab/code_runner.py  Custom code sandbox and limits
@@ -849,6 +905,7 @@ sitegrab/preferences.py  app-wide settings shared by all sites
 sitegrab/interactive.py  find exercise tests and rewrite their forms
 sitegrab/java_runner.py  compile and run Java tests in a sandbox
 sitegrab/webui.py     local web interface server
+sitegrab/webui_report.py  standalone change report page
 sitegrab/webui_fields.py  request field checks for the web interface
 sitegrab/webui_sites.py  saved-site state and actions
 sitegrab/webui_servers.py  local server profile actions

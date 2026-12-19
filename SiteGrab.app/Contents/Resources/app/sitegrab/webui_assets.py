@@ -15,6 +15,8 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 SCRIPT_FILES = (
     "app_core.js",
     "app_recent.js",
+    "app_search.js",
+    "app_changes.js",
     "app_picker.js",
     "app_servers.js",
     "app_ai.js",

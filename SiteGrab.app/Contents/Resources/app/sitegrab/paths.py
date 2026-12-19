@@ -131,7 +131,8 @@ def looks_binary(url: str) -> bool:
 
 
 MARKER_NAME = ".sitegrab"
-MARKER_SETTING_KEYS = ("server", "connection", "relay", "preferred_start", "update")
+MARKER_SETTING_KEYS = ("server", "connection", "relay", "preferred_start", "update",
+                       "snapshots")
 
 
 def marker_settings(marker) -> dict:
@@ -147,6 +148,10 @@ def marker_settings(marker) -> dict:
         kept["relay"] = marker["relay"]
     if isinstance(marker.get("update"), dict):
         kept["update"] = dict(marker["update"])
+    if isinstance(marker.get("snapshots"), dict):
+        kept["snapshots"] = {
+            "enabled": marker["snapshots"].get("enabled") is not False,
+        }
     return kept
 
 

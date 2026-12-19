@@ -1,5 +1,4 @@
 let librarySites = [];
-let libraryQuery = "";
 let librarySort = "modified";
 
 function sortLibrarySites(sites) {
@@ -20,21 +19,12 @@ function renderLibrary() {
   const list = $("recent");
   if (!list) return;
   list.textContent = "";
-  const all = librarySites || [];
-  const query = libraryQuery.trim().toLowerCase();
-  let sites = all;
-  if (query) {
-    sites = all.filter((site) => {
-      const text = [site.name, site.url, site.path].join(" ").toLowerCase();
-      return text.indexOf(query) !== -1;
-    });
-  }
-  sites = sortLibrarySites(sites);
+  const sites = sortLibrarySites(librarySites || []);
+  if (typeof updateLibrarySearchView === "function") updateLibrarySearchView();
   if (!sites.length) {
     const empty = document.createElement("li");
     empty.className = "site-empty";
-    empty.textContent = all.length
-      ? "No saved sites match your search." : "No saved sites yet.";
+    empty.textContent = "No saved sites yet.";
     list.appendChild(empty);
     return;
   }
@@ -145,6 +135,7 @@ function renderLibrary() {
     more.appendChild(moreActions);
     actions.appendChild(more);
     row.appendChild(actions);
+    appendSiteChangeCard(row, site);
     list.appendChild(row);
   });
 }
@@ -167,7 +158,9 @@ async function loadRecent() {
       countBadge.textContent = String(librarySites.length);
       countBadge.classList.toggle("hidden", !librarySites.length);
     }
+    if (typeof updateLibrarySearchNote === "function") updateLibrarySearchNote();
     renderLibrary();
+    if (typeof refreshLibrarySearch === "function") refreshLibrarySearch();
     if (finishFocus) $("refresh").focus();
   } catch (err) {
     if (request !== recentRequest) return;
@@ -398,6 +391,11 @@ function clearSiteSettings() {
   if (config) config.textContent = "";
   const badge = $("site-server-badge");
   if (badge) badge.classList.add("hidden");
+  const changesHost = $("site-changes");
+  if (changesHost) {
+    changesHost.textContent = "";
+    changesHost.classList.add("hidden");
+  }
 }
 
 function siteFolderKey(path) {
@@ -587,6 +585,7 @@ async function refreshSelectedSite() {
       updateSiteOverview(settingsSite);
       showSiteConnection(settingsSite, $("server-mode").value);
       refreshSiteStatus();
+      renderSettingsChangeCard(settingsSite);
     }
   } catch (err) {
     /* Keep the current values if the list cannot refresh. */
@@ -705,10 +704,12 @@ async function openSiteSettings(site) {
   }
   $("site-settings-empty").classList.add("hidden");
   $("site-settings-body").classList.remove("hidden");
-  ["site-overview", "site-opening", "site-connection", "site-next-update"].forEach((id) => {
+  ["site-overview", "site-opening", "site-connection", "site-next-update",
+    "site-changes"].forEach((id) => {
     $(id).classList.remove("hidden");
   });
   updateSiteOverview(fresh);
+  renderSettingsChangeCard(fresh);
   populateStartChoices(fresh);
   fillNextUpdate(fresh);
   $("site-start-message").textContent = "";
@@ -725,9 +726,11 @@ function openStandaloneProfiles() {
   $("site-settings-title").textContent = "Standalone server profiles";
   $("site-settings-empty").classList.add("hidden");
   $("site-settings-body").classList.remove("hidden");
-  ["site-overview", "site-opening", "site-connection", "site-next-update"].forEach((id) => {
+  ["site-overview", "site-opening", "site-connection", "site-next-update",
+    "site-changes"].forEach((id) => {
     $(id).classList.add("hidden");
   });
+  $("site-changes").textContent = "";
   $("site-advanced").classList.remove("hidden");
   $("server-site-note").classList.add("hidden");
   $("server-message").style.color = "";

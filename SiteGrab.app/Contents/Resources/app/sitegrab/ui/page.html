@@ -135,6 +135,7 @@
         <p id="result-text"></p>
         <div class="row">
           <button id="open-site" class="primary" type="button">Open</button>
+          <button id="open-change-report" class="ghost hidden" type="button">Open change report</button>
           <button id="open-folder" class="ghost" type="button">Show folder</button>
           <button id="copy-path" class="ghost" type="button">Copy folder path</button>
         </div>
@@ -192,16 +193,20 @@
     <div class="card">
       <div class="card-title library-title">
         <h2 id="recent-title">Saved sites</h2>
-        <button id="refresh" class="ghost small-btn" type="button" aria-label="Refresh saved sites">Refresh</button>
+        <div class="row library-title-actions">
+          <button id="library-rebuild-index" class="ghost small-btn" type="button">Rebuild index</button>
+          <button id="refresh" class="ghost small-btn" type="button" aria-label="Refresh saved sites">Refresh</button>
+        </div>
       </div>
       <p class="hint">Your saved copies, newest first. Open one to read it, change its settings, or update it from the original website.</p>
+      <p class="hint">Searches every saved page in every saved site. Each result shows the site, page title, and a short excerpt with your words marked. Press a result to open that page. The index updates after each download; use Rebuild index after changing saved files by hand.</p>
       <div class="library-toolbar">
         <label class="library-search" for="library-search">
-          <span class="hint inline">Search saved sites</span>
-          <input id="library-search" name="site-search" type="search" placeholder="Search saved sites" autocomplete="off" spellcheck="false">
+          <span class="hint inline">Search saved pages</span>
+          <input id="library-search" name="site-search" type="search" placeholder="Search saved pages" autocomplete="off" spellcheck="false">
         </label>
         <label class="library-sort" for="library-sort">
-          <span class="hint inline">Sort by</span>
+          <span class="hint inline">Sort sites by</span>
           <select id="library-sort" name="sort">
             <option value="modified">Last updated</option>
             <option value="name">Name</option>
@@ -209,9 +214,19 @@
           </select>
         </label>
       </div>
+      <p id="library-search-note" class="hint"></p>
+      <p id="library-index-message" class="hint" role="status"></p>
       <div id="recent-error" class="recent-error hidden" role="alert">
         <p id="recent-error-text"></p>
         <button id="recent-retry" class="ghost small-btn" type="button">Retry</button>
+      </div>
+      <div id="library-search-panel" class="library-results-panel hidden">
+        <p id="library-search-status" class="library-status" role="status"></p>
+        <div id="library-search-error" class="recent-error hidden" role="alert">
+          <p id="library-search-error-text"></p>
+          <button id="library-search-retry" class="ghost small-btn" type="button">Try again</button>
+        </div>
+        <ul id="library-results" class="search-results" aria-label="Search results"></ul>
       </div>
       <ul id="recent" class="site-grid" aria-label="Saved sites"><li class="site-empty">No saved sites yet.</li></ul>
     </div>
@@ -299,6 +314,7 @@
           </div>
           <p id="site-update-message" class="hint" role="status"></p>
         </section>
+        <div id="site-changes" class="settings-section hidden"></div>
         <section id="site-advanced" class="settings-section" aria-labelledby="site-advanced-title">
           <h3 id="site-advanced-title">Advanced</h3>
           <p class="hint">Server template, port, custom code, cookies and logs for this saved site.</p>

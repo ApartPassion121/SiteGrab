@@ -7,7 +7,7 @@ import re
 import shutil
 from contextlib import contextmanager
 
-from . import paths, servers, site_profiles
+from . import changes, paths, search, servers, site_profiles
 from .engine import normalize_url
 from .openers import open_folder
 from .serve import stop_viewer
@@ -209,6 +209,7 @@ class SavedSiteActions:
                 "connection": connection,
                 "relay": connection == "relay",
                 "viewer_running": viewer_running,
+                "snapshots": changes.site_state(entry.path),
             })
         items.sort(key=lambda item: item["modified"], reverse=True)
         return {"sites": items, "out_root": self.out_root}
@@ -412,8 +413,102 @@ class SavedSiteActions:
                 shutil.rmtree(real)
             except OSError as exc:
                 raise ValueError("Could not delete the folder: %s" % exc) from exc
+            search.forget_site_cache(real)
         return {"ok": True, "name": name, "freed": freed,
                 "stopped_servers": stopped}
+
+    def _site_busy_updating(self, site_dir):
+        """True while this saved site is the folder a running update writes."""
+        with self.lock:
+            crawler = self.crawler
+            running = self.running
+        if not running or crawler is None:
+            return False
+        try:
+            return (os.path.realpath(crawler.site_dir)
+                    == os.path.realpath(site_dir))
+        except (OSError, TypeError, ValueError):
+            return False
+
+    def snapshot_report(self, payload):
+        """Compare two saved snapshot dates for one saved site."""
+        name = str(payload.get("name") or payload.get("site") or "").strip()
+        site_dir = self._saved_site_dir(name)
+        from_id = str(payload.get("from") or "").strip()
+        to_id = str(payload.get("to") or "").strip()
+        report = changes.compare_site(site_dir, from_id, to_id, detailed=True)
+        return {"ok": True, "site": name, "report": report}
+
+    def toggle_site_snapshots(self, payload):
+        """Turn text snapshots on or off for one saved site."""
+        name = str(payload.get("name") or payload.get("site") or "").strip()
+        enabled = payload.get("enabled")
+        if isinstance(enabled, str):
+            value = enabled.strip().lower()
+            if value in ("1", "true", "yes", "on"):
+                enabled = True
+            elif value in ("0", "false", "no", "off"):
+                enabled = False
+            else:
+                enabled = None
+        if not isinstance(enabled, bool):
+            raise ValueError("Choose whether to keep text snapshots for this site.")
+        with self._site_state_lock():
+            site_dir = self._saved_site_dir(name)
+            if self._site_busy_updating(site_dir):
+                raise ValueError("Wait for this site's update to finish before "
+                                 "changing its snapshots.")
+            changes.set_enabled(site_dir, bool(enabled))
+            captured = False
+            if enabled:
+                marker = site_profiles.site_marker(site_dir)
+                result = changes.capture_site(site_dir,
+                                              url=str(marker.get("url") or ""))
+                captured = bool(result.get("saved"))
+            state = changes.site_state(site_dir)
+        return {"ok": True, "enabled": bool(enabled), "captured": captured,
+                "snapshots": state, "site": self._recent_site(name)}
+
+    def delete_site_snapshots(self, payload):
+        """Delete all text snapshots and reports for one saved site."""
+        name = str(payload.get("name") or payload.get("site") or "").strip()
+        with self._site_state_lock():
+            site_dir = self._saved_site_dir(name)
+            if self._site_busy_updating(site_dir):
+                raise ValueError("Wait for this site's update to finish before "
+                                 "deleting its snapshots.")
+            removed = changes.delete_snapshots(site_dir)
+            state = changes.site_state(site_dir)
+        return {"ok": True, "freed": removed.get("freed", 0),
+                "deleted": removed.get("deleted", 0), "snapshots": state,
+                "site": self._recent_site(name)}
+
+    def search_library(self, payload):
+        """Search every saved page in every saved site."""
+        query = str((payload or {}).get("query") or "")
+        return search.library_search(self.out_root, query)
+
+    def rebuild_library_index(self, payload=None):
+        """Rebuild the page index for every saved site."""
+        with self.lock:
+            running = self.running
+        if running:
+            raise ValueError("Wait for the download to finish before "
+                             "rebuilding the search index.")
+        result = search.rebuild_library_index(self.out_root)
+        result["ok"] = True
+        return result
+
+    def open_library_page(self, payload):
+        """Open one saved page from a library search result."""
+        payload = payload if isinstance(payload, dict) else {}
+        name = str(payload.get("site") or payload.get("name") or "").strip()
+        site_dir = self._saved_site_dir(name)
+        rel = site_file_rel(site_dir, payload.get("page"))
+        if not rel:
+            raise ValueError("That saved page is no longer on disk.")
+        target = os.path.join(site_dir, *rel.split("/"))
+        return self._open_site(site_dir, target, specific=True)
 
     def _saved_site_dir(self, name):
         name = str(name or "").strip()
@@ -478,7 +573,7 @@ class SavedSiteActions:
             raise ValueError("Could not open it.")
         return {"ok": True}
 
-    def _open_site(self, site_dir, start_file=""):
+    def _open_site(self, site_dir, start_file="", specific=False):
         with self._site_state_lock():
             folder = os.path.realpath(os.path.expanduser(str(site_dir or "")))
             profile = None
@@ -494,6 +589,8 @@ class SavedSiteActions:
                     raise ValueError("That server is not in the list.")
         if profile is None:
             return self._open_viewer(site_dir, start_file, relay=relay)
+        if specific and start_file and profile.get("mode") == "open":
+            return self._open_viewer(site_dir, start_file, relay=False)
         with self.lock:
             if profile.get("mode") in ("files", "relay"):
                 started = self.servers.start(file_name, relay=relay)
@@ -502,7 +599,28 @@ class SavedSiteActions:
             if started.get("kind") == "open":
                 return {"ok": True, "url": started.get("url") or "",
                         "server": file_name}
-            opened = self.servers.open(file_name)
+            opened = None
+            if specific and start_file and profile.get("mode") in (
+                    "files", "relay", "command", "code"):
+                target = os.path.realpath(os.path.expanduser(str(start_file)))
+                page_rel = ""
+                if self._path_allowed(target) and os.path.isfile(target):
+                    try:
+                        rel = os.path.relpath(target, folder).replace(os.sep, "/")
+                    except ValueError:
+                        rel = ""
+                    if rel and rel != ".." and not rel.startswith("../"):
+                        page_rel = rel
+                port = started.get("port")
+                if page_rel and port:
+                    page_url = servers.site_url(folder, target, port)
+                    if not servers.open_url(page_url):
+                        raise ValueError("Could not open the browser.")
+                    return {"ok": True, "url": page_url, "server": file_name}
+            else:
+                opened = self.servers.open(file_name)
+        if opened is None:
+            return self._open_viewer(site_dir, start_file, relay=False)
         return {"ok": True, "url": opened.get("url") or "",
                 "server": file_name}
 

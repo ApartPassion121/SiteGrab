@@ -10,6 +10,7 @@ let recentReturnFocus = false;
 let lastStarted = null;
 let lastResult = null;
 let lastDiscovery = null;
+let lastChangeReport = null;
 let jobStartedAt = 0;
 
 function fmtBytes(n) {
@@ -310,6 +311,7 @@ function finish(result) {
   stopElapsedTimer();
   lastResult = result;
   lastDiscovery = null;
+  lastChangeReport = null;
   setBusy(false);
   $("picker").classList.add("hidden");
   if ($("form")) $("form").classList.remove("hidden");
@@ -387,8 +389,21 @@ function finish(result) {
     }
     lines.push(check.hint || "The folder check is a hint. It reads saved files only and cannot find every request that a script builds while it runs.");
   }
+  const change = result.change_report || null;
+  const changeButton = $("open-change-report");
+  const changeReady = !!(change && change.available && change.from && change.to
+    && change.from.id && change.to.id && result.site_key);
+  if (changeReady) {
+    lastChangeReport = {site: result.site_key, from: change.from.id, to: change.to.id};
+    lines.push("");
+    lines.push("Change report: " + changeSummarySentence(change));
+  }
   $("result-text").textContent = lines.join("\n");
   $("open-site").disabled = !result.start_file;
+  if (changeButton) {
+    changeButton.classList.toggle("hidden", !changeReady);
+    changeButton.disabled = !changeReady;
+  }
   $("result").classList.remove("hidden");
   $("queue-message").textContent = "";
   loadRecent();

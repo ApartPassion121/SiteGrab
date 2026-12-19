@@ -21,8 +21,8 @@ def check_assets(check):
     ui_dir = ROOT / "sitegrab" / "ui"
     source = (ROOT / "sitegrab" / "webui.py").read_text(encoding="utf-8")
     script_names = (
-        "app_core.js", "app_recent.js", "app_picker.js",
-        "app_servers.js", "app_ai.js", "app_events.js",
+        "app_core.js", "app_recent.js", "app_search.js", "app_changes.js",
+        "app_picker.js", "app_servers.js", "app_ai.js", "app_events.js",
     )
     names = ("page.html", "style.css") + script_names
     if not check("interface files are split into HTML, CSS and script groups",
@@ -45,6 +45,48 @@ def check_assets(check):
                  and page.rstrip().endswith("</html>")
                  and webui_assets_module.PAGE == page):
         failures.append("webui asset join")
+    changes_ui = webui_assets_module.SCRIPT
+    page_ok = (
+        'id="site-changes"' in page
+        and 'id="open-change-report"' in page
+        and "appendSiteChangeCard(row, site)" in changes_ui
+        and "renderSettingsChangeCard(fresh)" in changes_ui
+        and "function buildChangeCard(site)" in changes_ui
+        and "function openChangeReport(site, from, to)" in changes_ui
+        and 'bridge.postMessage({command: "open-report", url: url})' in changes_ui
+        and 'window.open(url, "_blank")' in changes_ui
+        and "/api/recent/snapshots/compare" in source
+        and "/api/recent/snapshots/toggle" in page
+        and "/api/recent/snapshots/delete" in page
+        and '"/report?" + params.toString()' in changes_ui
+    )
+    if not check("one change report card is shared by Saved sites and site settings",
+                 page_ok):
+        failures.append("change report card assets")
+    search_ok = (
+        'id="library-search"' in page
+        and 'id="library-rebuild-index"' in page
+        and 'id="library-search-panel"' in page
+        and 'id="library-search-status"' in page
+        and 'id="library-search-error"' in page
+        and 'id="library-results"' in page
+        and 'placeholder="Search saved pages"' in page
+        and 'id="library-search-note"' in page
+        and "Searches every saved page in every saved site" in page
+        and '"/api/recent/search"' in changes_ui
+        and '"/api/recent/rebuild-index"' in changes_ui
+        and '"/api/recent/open"' in changes_ui
+        and "appendMarkedParts" in changes_ui
+        and 'document.createElement("mark")' in changes_ui
+        and "/api/recent/search" in source
+        and "/api/recent/rebuild-index" in source
+        and "/api/recent/open" in source
+        and 'id="library-search"' in page
+        and "setLibrarySearchQuery" in changes_ui
+    )
+    if not check("Saved sites has one library search box, results and Rebuild index",
+                 search_ok):
+        failures.append("library search assets")
     return failures
 
 

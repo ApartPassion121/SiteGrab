@@ -26,7 +26,12 @@ REQUIRED_SELF_TEST_CHECKS = (
     "toolbar_start_button", "toolbar_stop_button",
     "start_disabled_when_running", "stop_enabled_when_running",
     "initial_page_loaded", "initial_page_url", "menu_quit_item",
-    "webview_navigation", "toolbar_stop_click", "stopped_phase",
+    "menu_search_item", "menu_search_shortcut",
+    "webview_navigation", "search_menu_navigation", "search_menu_focus",
+    "search_menu_results", "search_menu_highlights",
+    "change_report_button", "report_sheet_opened",
+    "report_sheet_content", "report_sheet_done_button", "report_sheet_closed",
+    "toolbar_stop_click", "stopped_phase",
     "stopped_subtitle", "stopped_page", "start_enabled_when_stopped",
     "stop_disabled_when_stopped", "stopped_port_closed",
     "toolbar_start_click", "restart_running", "restart_subtitle",
@@ -205,6 +210,12 @@ def _bundle_doc_checks(root, check):
           and 'makeToolbarButton(title: "Start"' in source_text
           and 'makeToolbarButton(title: "Stop"' in source_text
           and 'withTitle: "Quit \\(appDisplayName)"' in source_text
+          and "Search Saved Pages…" in source_text
+          and "Command-Shift-F" in readme_text
+          and "searchSavedPages" in source_text
+          and "ReportSheetController" in source_text
+          and 'command == "open-report"' in source_text
+          and "beginSheet(window)" in source_text
           and (root / "macapp" / "build.sh").exists())
     if check("Mac app start, buttons and quit are in the docs and source", ok):
         return []
@@ -286,9 +297,29 @@ def _self_test_checks_ok(checks):
             and all(value is True for value in checks.values()))
 
 
+def _seed_report_site(home):
+    """Make one saved site with two snapshots for the app sheet test."""
+    from sitegrab import changes
+    site = home / "Downloads" / "SiteGrab" / "sheet-site"
+    site.mkdir(parents=True, exist_ok=True)
+    marker = {"url": "https://sheet.example/", "start": "index.html", "paths": {}}
+    (site / ".sitegrab").write_text(json.dumps(marker), encoding="utf-8")
+    old = ("<!doctype html><html><head><title>Sheet page</title></head>"
+           "<body><h1>Sheet page</h1><p>Old words on the saved page.</p></body></html>")
+    new = ("<!doctype html><html><head><title>Sheet page</title></head>"
+           "<body><h1>Sheet page</h1><p>New words on the saved page.</p></body></html>")
+    (site / "index.html").write_text(old, encoding="utf-8")
+    changes.capture_site(str(site), url="https://sheet.example/")
+    time.sleep(0.02)
+    (site / "index.html").write_text(new, encoding="utf-8")
+    changes.capture_site(str(site), url="https://sheet.example/")
+
+
 def _run_app_self_test(tmp, paths):
     result_path = tmp / "app-self-test.json"
-    (tmp / "app-home").mkdir(exist_ok=True)
+    home = tmp / "app-home"
+    home.mkdir(exist_ok=True)
+    _seed_report_site(home)
     env = dict(os.environ, HOME=str(tmp / "app-home"),
                SITEGRAB_PYTHON=sys.executable,
                SITEGRAB_APP_TEST_RESULT=str(result_path),

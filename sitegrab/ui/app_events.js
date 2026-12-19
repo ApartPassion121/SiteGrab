@@ -227,8 +227,13 @@ $("render").addEventListener("change", () => {
 });
 
 $("library-search").addEventListener("input", () => {
-  libraryQuery = $("library-search").value;
-  renderLibrary();
+  setLibrarySearchQuery($("library-search").value);
+});
+$("library-search-retry").addEventListener("click", () => {
+  runLibrarySearch();
+});
+$("library-rebuild-index").addEventListener("click", () => {
+  rebuildLibraryIndex();
 });
 $("library-sort").addEventListener("change", () => {
   librarySort = $("library-sort").value;

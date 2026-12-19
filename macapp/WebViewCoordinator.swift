@@ -6,23 +6,34 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WK
     private let isBackendRunning: () -> Bool
     private let showLoadError: (Error) -> Void
     private let presentAlert: (NSAlert, @escaping (NSApplication.ModalResponse) -> Void) -> Void
+    private let openReport: (String) -> Void
 
     init(backendURL: @escaping () -> URL?,
          isBackendRunning: @escaping () -> Bool,
          showLoadError: @escaping (Error) -> Void,
+         openReport: @escaping (String) -> Void,
          presentAlert: @escaping (NSAlert, @escaping (NSApplication.ModalResponse) -> Void) -> Void) {
         self.backendURL = backendURL
         self.isBackendRunning = isBackendRunning
         self.showLoadError = showLoadError
+        self.openReport = openReport
         self.presentAlert = presentAlert
         super.init()
     }
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-        guard message.name == "sitegrab", let command = message.body as? String else { return }
-        if command == "quit" {
-            NSApp.terminate(nil)
+        guard message.name == "sitegrab" else { return }
+        if let command = message.body as? String {
+            if command == "quit" {
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        guard let payload = message.body as? [String: Any],
+              let command = payload["command"] as? String else { return }
+        if command == "open-report", let relative = payload["url"] as? String {
+            openReport(relative)
         }
     }
 

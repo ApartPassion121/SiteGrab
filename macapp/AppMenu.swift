@@ -1,7 +1,8 @@
 import AppKit
 
 enum AppMenu {
-    static func install(appDisplayName: String) {
+    static func install(appDisplayName: String, searchTarget: AnyObject? = nil,
+                        searchAction: Selector? = nil) {
         let mainMenu = NSMenu()
 
         let appItem = NSMenuItem()
@@ -38,6 +39,12 @@ enum AppMenu {
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        let search = editMenu.addItem(withTitle: "Search Saved Pages…",
+                                      action: searchAction,
+                                      keyEquivalent: "f")
+        search.keyEquivalentModifierMask = [.command, .shift]
+        search.target = searchTarget
         editItem.submenu = editMenu
 
         let windowItem = NSMenuItem()

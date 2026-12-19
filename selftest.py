@@ -53,9 +53,10 @@ from sitegrab import site_profiles as site_profiles_module  # noqa: E402
 from sitegrab import webui as webui_module  # noqa: E402
 from sitegrab.engine import Crawler, Options  # noqa: E402
 from sitegrab.serve import start_viewer, stop_viewer  # noqa: E402
-from tests import (macapp_checks, profile_checks, release_checks,
-                   render_checks as render_mode_checks,
-                   site_settings_checks, tls_checks, webui_checks)  # noqa: E402
+from tests import (change_report_checks, library_search_checks, macapp_checks,
+                   profile_checks, release_checks,
+                   render_checks as render_mode_checks, site_settings_checks,
+                   tls_checks, webui_checks)  # noqa: E402
 from tests.support import check  # noqa: E402
 
 PNG = base64.b64decode(
@@ -6383,6 +6384,12 @@ ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
             ui_server.shutdown()
             ui_server.server_close()
             ui_app.close_viewers()
+
+        print("\nChange reports and snapshots")
+        failures.extend(change_report_checks.run(tmp, check))
+
+        print("\nLibrary search")
+        failures.extend(library_search_checks.run(tmp, check))
 
         print("\nSaved site Settings")
         failures.extend(site_settings_checks.run(tmp, check, url, crawl))
